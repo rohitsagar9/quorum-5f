@@ -1,9 +1,13 @@
 """Smoke tests verifying RELIANCE.NS outputs and dashboard rendering."""
 
+from pathlib import Path
+
 import pytest
 from streamlit.testing.v1 import AppTest
 
 import app
+
+APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
 
 
 def test_outputs_exist_and_match_summary():
@@ -26,7 +30,7 @@ def test_missing_output_raises_clear_error(tmp_path, monkeypatch):
 
 
 def test_dashboard_all_pages_render():
-    at = AppTest.from_file("app.py", default_timeout=20).run()
+    at = AppTest.from_file(APP_PATH, default_timeout=20).run()
     assert not at.exception
     for page in ("Today", "Performance", "Trades", "Factors (F5 Story)", "Risk & Stress"):
         at.sidebar.radio[0].set_value(page).run()
