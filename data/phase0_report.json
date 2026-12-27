@@ -1,0 +1,151 @@
+{
+  "rows_total": 3938,
+  "rows_2012_plus": 3692,
+  "date_min": "2011-01-03",
+  "date_max": "2026-12-24",
+  "flat_and_zero_vol_resolution": [
+    {
+      "date": "2014-04-24",
+      "action": "dropped_holiday_or_unverified"
+    },
+    {
+      "date": "2014-10-15",
+      "action": "dropped_holiday_or_unverified"
+    },
+    {
+      "date": "2025-03-18",
+      "action": "patched_from_nse_bhavcopy",
+      "scale_ratio": 1.0,
+      "nse_close": 1238.8,
+      "nse_volume": 15745877.0
+    },
+    {
+      "date": "2026-01-15",
+      "action": "dropped_holiday_or_unverified"
+    }
+  ],
+  "nse_index_backfill_count": 35,
+  "corporate_action_audit": [
+    {
+      "event": "2017_bonus_1to1",
+      "date": "2017-09-06",
+      "yf_close": 376.1107,
+      "yf_adj_close": 361.7396,
+      "nse_raw_close": 1645.4,
+      "yf_to_nse_ratio": 0.228583
+    },
+    {
+      "event": "2017_bonus_1to1",
+      "date": "2017-09-07",
+      "yf_close": 374.0078,
+      "yf_adj_close": 359.7169,
+      "nse_raw_close": 818.1,
+      "yf_to_nse_ratio": 0.457166
+    },
+    {
+      "event": "2017_bonus_1to1",
+      "date": "2017-09-08",
+      "yf_close": 373.4592,
+      "yf_adj_close": 359.1893,
+      "nse_raw_close": 816.9,
+      "yf_to_nse_ratio": 0.457166
+    },
+    {
+      "event": "2020_rights_issue",
+      "date": "2020-05-12",
+      "yf_close": 676.2633,
+      "yf_adj_close": 658.7015,
+      "nse_raw_close": 1479.25,
+      "yf_to_nse_ratio": 0.457166
+    },
+    {
+      "event": "2020_rights_issue",
+      "date": "2020-05-13",
+      "yf_close": 690.6115,
+      "yf_adj_close": 672.6769,
+      "nse_raw_close": 1496.45,
+      "yf_to_nse_ratio": 0.4615
+    },
+    {
+      "event": "2020_rights_issue",
+      "date": "2020-05-14",
+      "yf_close": 662.6907,
+      "yf_adj_close": 645.4813,
+      "nse_raw_close": 1435.95,
+      "yf_to_nse_ratio": 0.4615
+    },
+    {
+      "event": "2023_jiofin_demerger",
+      "date": "2023-07-19",
+      "yf_close": 1311.5133,
+      "yf_adj_close": 1291.3243,
+      "nse_raw_close": 2841.85,
+      "yf_to_nse_ratio": 0.4615
+    },
+    {
+      "event": "2023_jiofin_demerger",
+      "date": "2023-07-20",
+      "yf_close": 1309.925,
+      "yf_adj_close": 1289.7605,
+      "nse_raw_close": 2619.85,
+      "yf_to_nse_ratio": 0.5
+    },
+    {
+      "event": "2023_jiofin_demerger",
+      "date": "2023-07-21",
+      "yf_close": 1269.375,
+      "yf_adj_close": 1249.8347,
+      "nse_raw_close": 2538.75,
+      "yf_to_nse_ratio": 0.5
+    },
+    {
+      "event": "2024_bonus_1to1",
+      "date": "2024-10-25",
+      "yf_close": 1327.85,
+      "yf_adj_close": 1316.4808,
+      "nse_raw_close": 2655.7,
+      "yf_to_nse_ratio": 0.5
+    },
+    {
+      "event": "2024_bonus_1to1",
+      "date": "2024-10-28",
+      "yf_close": 1334.35,
+      "yf_adj_close": 1322.9252,
+      "nse_raw_close": 1334.35,
+      "yf_to_nse_ratio": 1.0
+    },
+    {
+      "event": "2024_bonus_1to1",
+      "date": "2024-10-29",
+      "yf_close": 1340.0,
+      "yf_adj_close": 1328.5269,
+      "nse_raw_close": 1340.0,
+      "yf_to_nse_ratio": 1.0
+    }
+  ],
+  "extreme_moves_gt_15pct": [],
+  "flat_remaining": 0,
+  "vol0_remaining": 0,
+  "missing_counts_2012_plus": {
+    "open": 0,
+    "high": 0,
+    "low": 0,
+    "close": 0,
+    "volume": 0,
+    "nifty_close": 0,
+    "vix_close": 0,
+    "delivery_pct": 0
+  },
+  "missing_dates_sample_2012_plus": {},
+  "gates": {
+    "duplicate_dates": true,
+    "flat_bars_zero": true,
+    "volume_positive": true,
+    "no_unexplained_moves_gt_15pct": true,
+    "no_missing_ohclv_2012_plus": true,
+    "no_missing_nifty_2012_plus": true,
+    "no_missing_vix_2012_plus": true,
+    "no_missing_delivery_2012_plus": true
+  },
+  "all_phase0_gates_passed": true
+}

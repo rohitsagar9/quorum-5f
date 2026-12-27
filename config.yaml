@@ -1,0 +1,74 @@
+data:
+  stock_ticker: "RELIANCE.NS"
+  nse_symbol: "RELIANCE"
+  benchmark_ticker: "^NSEI"
+  vix_ticker: "^INDIAVIX"
+  price_start_date: "2011-01-01"
+  delivery_start_date: "2011-01-03"
+  # yfinance treats end as exclusive, so 2026-12-25 yields last bar 2026-12-24
+  end_date: "2026-12-25"
+  cache_dir: "data"
+
+periods:
+  train_start: "2012-01-01"
+  train_end: "2021-12-31"
+  val_start: "2022-01-01"
+  val_end: "2023-12-31"
+  holdout_start: "2024-01-01"
+
+factors:
+  f1_rel_window: 63
+  f1_zscore_window: 252
+  f1_zscore_scale: 2.0
+  f2_sma_window: 100
+  f2_atr_window: 14
+  f2_atr_scale: 5.0
+  f3_rsi_window: 5
+  f3_rsi_center: 50.0
+  f3_rsi_scale: 30.0
+  f4_vix_window: 252
+  f5_deliv_ma_window: 20
+  f5_zscore_window: 252
+  f5_zscore_scale: 2.0
+
+engine:
+  entry_percentile: 70
+  exit_percentile: 50
+  min_train_trades: 60
+  entry_threshold: 0.15872504108923408
+  exit_threshold: 0.020474337718855384
+
+risk:
+  initial_capital: 1000000.0
+  atr_window: 14
+  stop_atr_mult: 2.0
+  risk_per_trade_pct: 0.01
+  max_position_pct: 0.30
+  drawdown_pause_pct: 0.08
+  drawdown_pause_days: 20
+  overall_max_loss_pct: 0.10
+  monthly_target_pct: 0.015
+  max_hold_days: 20
+
+costs:
+  # Verified NSE equity delivery statutory rates (2025/2026):
+  # STT: 0.1% on both buy and sell; Stamp duty: 0.015% buy only;
+  # NSE txn fee: ~0.00297% (true-to-label flat cash equity fee); SEBI: 0.0001%;
+  # GST: 18% on (exchange + SEBI); DP charge on sell: Rs 16 (incl. GST); slippage: 0.05%/side.
+  stt_buy_pct: 0.001
+  stt_sell_pct: 0.001
+  stamp_duty_buy_pct: 0.00015
+  exchange_charge_pct: 0.0000297
+  sebi_fee_pct: 0.000001
+  gst_pct: 0.18
+  dp_charge_sell_inr: 16.0
+  slippage_pct: 0.0005
+
+evaluation:
+  risk_free_rate: 0.06
+  cash_return_rate: 0.06
+  random_benchmark_runs: 1000
+  bootstrap_runs: 1000
+  bootstrap_block_size: 20
+  seed: 42
+  outputs_dir: "outputs"
