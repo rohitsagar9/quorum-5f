@@ -117,7 +117,7 @@ def summarize_performance(
         wins = trades[trades["net_pnl"] > 0]
         losses = trades[trades["net_pnl"] <= 0]
         trade_stats = {
-            "trade_count": int(len(trades)),
+            "trade_count": len(trades),
             "win_rate": float((trades["net_pnl"] > 0).mean()),
             "avg_win_inr": float(wins["net_pnl"].mean()) if not wins.empty else 0.0,
             "avg_loss_inr": float(losses["net_pnl"].mean()) if not losses.empty else 0.0,
@@ -134,7 +134,7 @@ def summarize_performance(
     return {
         "start_date": equity_curve.index[0].strftime("%Y-%m-%d"),
         "end_date": equity_curve.index[-1].strftime("%Y-%m-%d"),
-        "trading_days": int(len(equity_curve)),
+        "trading_days": len(equity_curve),
         "initial_capital": init_cap,
         "final_equity": final_eq,
         "total_return": float(final_eq / init_cap - 1.0),

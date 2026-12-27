@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import threading
 import time
 import zipfile
@@ -16,6 +17,7 @@ import yaml
 import yfinance as yf
 from curl_cffi import requests as cf_requests
 
+logger = logging.getLogger(__name__)
 
 NSE_HEADERS = {
     "User-Agent": (
@@ -126,6 +128,7 @@ def fetch_nse_bhavcopy_row(
                     "volume": float(rec["TTL_TRD_QNTY"]),
                 }
         except Exception:
+            logger.debug("Skipping unreadable NSE source", exc_info=True)
             continue
     return None
 
@@ -182,6 +185,7 @@ def _fetch_one_delivery_day(date_str: str, symbol: str = "RELIANCE") -> dict[str
                             "delivery_pct": float(rec["DELIV_PER"]),
                         }
             except Exception:
+                logger.debug("Skipping unreadable NSE source", exc_info=True)
                 continue
         if saw_rate_limit:
             time.sleep(0.5 * (attempt + 1))
@@ -307,6 +311,7 @@ def _fetch_nse_index_row(
                 if nifty_val is not None or vix_val is not None:
                     return nifty_val, vix_val
         except Exception:
+            logger.debug("Skipping unreadable NSE source", exc_info=True)
             continue
 
     # Pre-mid-2012 fallback: NSE PR zip contains Pr{ddmmyy}.csv with S&P CNX Nifty close.
@@ -325,6 +330,7 @@ def _fetch_nse_index_row(
                                 nifty_val = float(parts[6])
                                 return nifty_val, vix_val
         except Exception:
+            logger.debug("Skipping unreadable NSE source", exc_info=True)
             continue
     return nifty_val, vix_val
 

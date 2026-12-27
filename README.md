@@ -27,7 +27,7 @@ src/
   backtest.py             Shared `step_portfolio_day` helper (identical rules across system & random benchmark)
   metrics.py              CAGR, Sharpe (rf=0%/6%), drawdown, 6% idle-cash yield, capital-invested exposure (dividends excluded)
   evaluate.py             Training factor tests, 1,000 full-rule random runs, ablation, bootstrap, cost stress tests
-tests/                    14 unit/integration tests covering Phase 0 data, F5 formula, truncation, costs, risk, and Streamlit UI
+tests/                    38 tests covering metrics, invariants, Phase 0 data, F5 formula, truncation, costs, risk, and Streamlit UI
 app.py                    Streamlit dashboard (1-screen Today decision, Performance, Trades, F5 Delivery story, Real Risk triggers)
 REPORT.md                 Backtest report across Train, Validation, and Holdout (dividends excluded)
 ONE_PAGE.md               Concise <=450-word submission summary (design, results, limits, excluded items, AI log)

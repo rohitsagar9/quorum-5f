@@ -5,10 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
-from src.engine import Decision, decide_action, compute_composite
+from src.engine import Decision, compute_composite, decide_action
 from src.factors import FACTOR_COLUMNS
 from src.risk import (
     RiskManager,
@@ -162,18 +161,15 @@ def step_portfolio_day(
     d_str = date_str or dt.strftime("%Y-%m-%d")
     risk_mgr.start_of_day(dt, state.prev_close_equity)
 
-    exit_rule_today: str | None = None
     opened_today = False
     stopped_today = False
 
     if state.pending_order == "SELL" and state.shares > 0:
         _execute_sell(state, d_str, day_open, state.pending_rule, risk_mgr, costs_cfg)
-        exit_rule_today = state.pending_rule
-    elif state.pending_order == "BUY" and state.shares == 0:
-        if not risk_mgr.entry_block_reason():
-            opened_today = _execute_buy(
-                state, d_str, day_open, state.pending_atr, risk_mgr, risk_cfg, costs_cfg
-            )
+    elif state.pending_order == "BUY" and state.shares == 0 and not risk_mgr.entry_block_reason():
+        opened_today = _execute_buy(
+            state, d_str, day_open, state.pending_atr, risk_mgr, risk_cfg, costs_cfg
+        )
 
     state.pending_order = None
 
@@ -182,7 +178,6 @@ def step_portfolio_day(
         stop_trigger = risk_mgr.check_intraday_stop(day_open, day_low)
         if stop_trigger is not None:
             _execute_sell(state, d_str, stop_trigger, "ATR_STOP", risk_mgr, costs_cfg)
-            exit_rule_today = "ATR_STOP"
             stopped_today = True
 
     position_value = state.shares * day_close
@@ -308,7 +303,7 @@ def run_backtest(
                 half_size_mode=risk_mgr.half_size_mode,
             )
             if dec.action == "BUY"
-            else (state.shares if state.shares > 0 else 0)
+            else max(0, state.shares)
         )
         planned_stop = (
             day_close - float(rcfg["stop_atr_mult"]) * day_atr

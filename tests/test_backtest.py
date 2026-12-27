@@ -1,6 +1,5 @@
 """Hand-calculated backtest execution & equity-delivery cost verification test."""
 
-import numpy as np
 import pandas as pd
 import pytest
 

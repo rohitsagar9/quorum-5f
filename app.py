@@ -87,7 +87,7 @@ def render_today_page() -> None:
                 },
             )
         )
-        fig_g.update_layout(height=300, margin=dict(t=55, b=10, l=25, r=25))
+        fig_g.update_layout(height=300, margin={"t": 55, "b": 10, "l": 25, "r": 25})
         st.plotly_chart(fig_g, width="stretch")
 
     with col_r:
@@ -145,16 +145,16 @@ def render_performance_page() -> None:
     c10.metric("Target Months (+1.5%)", f"{s['months_hitting_target_count']}")
 
     fig_eq = go.Figure()
-    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity"], name="RELIANCE 5F (0% cash)", line=dict(width=2.5, color="#2563eb")))
-    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity_with_cash"], name="RELIANCE 5F (6% cash)", line=dict(width=2, dash="dot", color="#0ea5e9")))
-    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_equity"], name="Buy & Hold (100%)", line=dict(width=1.8, color="#64748b")))
-    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_scaled_equity"], name=f"Buy & Hold ({s['avg_capital_invested_pct']:.1%} avg capital)", line=dict(width=1.5, dash="dash", color="#94a3b8")))
-    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["sma200_equity"], name="200-Day SMA Rule", line=dict(width=1.5, color="#f59e0b")))
+    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity"], name="RELIANCE 5F (0% cash)", line={"width": 2.5, "color": "#2563eb"}))
+    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity_with_cash"], name="RELIANCE 5F (6% cash)", line={"width": 2, "dash": "dot", "color": "#0ea5e9"}))
+    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_equity"], name="Buy & Hold (100%)", line={"width": 1.8, "color": "#64748b"}))
+    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_scaled_equity"], name=f"Buy & Hold ({s['avg_capital_invested_pct']:.1%} avg capital)", line={"width": 1.5, "dash": "dash", "color": "#94a3b8"}))
+    fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["sma200_equity"], name="200-Day SMA Rule", line={"width": 1.5, "color": "#f59e0b"}))
     fig_eq.update_layout(title=f"Equity Curve — {label}", yaxis_title="Equity (₹)", height=420)
     st.plotly_chart(fig_eq, width="stretch")
 
     dd = eq_df["equity"] / eq_df["equity"].cummax() - 1.0
-    fig_dd = go.Figure(go.Scatter(x=dd.index, y=dd * 100.0, fill="tozeroy", name="Drawdown %", line=dict(color="#dc2626")))
+    fig_dd = go.Figure(go.Scatter(x=dd.index, y=dd * 100.0, fill="tozeroy", name="Drawdown %", line={"color": "#dc2626"}))
     fig_dd.update_layout(title="Portfolio Drawdown (%)", yaxis_title="Drawdown (%)", height=250)
     st.plotly_chart(fig_dd, width="stretch")
 

@@ -9,7 +9,12 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from src.backtest import BacktestResult, PortfolioState, run_backtest, step_portfolio_day
+from src.backtest import (
+    BacktestResult,
+    PortfolioState,
+    run_backtest,
+    step_portfolio_day,
+)
 from src.engine import compute_composite
 from src.factors import FACTOR_COLUMNS
 from src.metrics import compute_cagr, compute_max_drawdown, compute_sharpe
@@ -21,7 +26,7 @@ def _spearman(x: pd.Series, y: pd.Series) -> tuple[float, float, int]:
     if len(df) < 10 or df["x"].std() == 0 or df["y"].std() == 0:
         return 0.0, 1.0, len(df)
     res = stats.spearmanr(df["x"], df["y"])
-    return float(res.statistic), float(res.pvalue), int(len(df))
+    return float(res.statistic), float(res.pvalue), len(df)
 
 
 def _nonoverlap_rho_ci(x: pd.Series, y: pd.Series, n_boot: int = 500, seed: int = 42) -> tuple[float, float]:
@@ -101,7 +106,7 @@ def run_factor_tests(
                     {
                         "factor": col,
                         "bucket": str(bkt),
-                        "count": int(len(bgrp)),
+                        "count": len(bgrp),
                         "mean_5d_return": float(bgrp["fwd_5d"].mean()),
                         "win_rate_5d": float((bgrp["fwd_5d"] > 0).mean()),
                     }
@@ -405,7 +410,7 @@ def run_ablation(
             "cagr": base_cagr,
             "sharpe": base_sh,
             "max_drawdown": compute_max_drawdown(base_res.equity_curve["equity"]),
-            "trade_count": int(len(base_res.trades)),
+            "trade_count": len(base_res.trades),
             "delta_sharpe": 0.0,
         }
     ]
@@ -422,7 +427,7 @@ def run_ablation(
                 "cagr": compute_cagr(res.equity_curve["equity"]),
                 "sharpe": sh,
                 "max_drawdown": compute_max_drawdown(res.equity_curve["equity"]),
-                "trade_count": int(len(res.trades)),
+                "trade_count": len(res.trades),
                 "delta_sharpe": float(sh - base_sh),
             }
         )

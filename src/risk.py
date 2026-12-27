@@ -90,7 +90,7 @@ def calculate_position_size(
         + exch_sebi * (1.0 + float(costs_cfg["gst_pct"]))
     )
     max_cash_qty = cash / (entry_price_est * fill_mult * (1.0 + fee_rate))
-    return max(0, int(math.floor(min(raw_qty, cap_qty, max_cash_qty))))
+    return max(0, math.floor(min(raw_qty, cap_qty, max_cash_qty)))
 
 
 @dataclass
@@ -124,7 +124,7 @@ class RiskManager:
         self.month_start_equity = self.initial_capital
 
     @classmethod
-    def from_config(cls, risk_cfg: dict[str, Any]) -> "RiskManager":
+    def from_config(cls, risk_cfg: dict[str, Any]) -> RiskManager:
         return cls(
             initial_capital=float(risk_cfg["initial_capital"]),
             drawdown_pause_pct=float(risk_cfg["drawdown_pause_pct"]),
@@ -171,13 +171,15 @@ class RiskManager:
         if close_equity > self.peak_equity:
             self.peak_equity = close_equity
             self.half_size_mode = False
-        if close_equity > self.dd_reference_peak:
-            self.dd_reference_peak = close_equity
+        self.dd_reference_peak = max(self.dd_reference_peak, close_equity)
 
         # Check monthly +1.5% profit cap on entries
-        if self.month_start_equity > 0 and not self.monthly_target_hit:
-            if (close_equity / self.month_start_equity - 1.0) >= self.monthly_target_pct:
-                self.monthly_target_hit = True
+        if (
+            self.month_start_equity > 0
+            and not self.monthly_target_hit
+            and (close_equity / self.month_start_equity - 1.0) >= self.monthly_target_pct
+        ):
+            self.monthly_target_hit = True
 
         # Check 10% permanent stop measured from starting capital (highest priority)
         overall_dd = close_equity / self.initial_capital - 1.0
