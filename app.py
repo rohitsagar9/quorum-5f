@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import datetime as dt_mod
 import json
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,11 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+
+from src.backtest import run_backtest
+from src.data import load_cached_dataset, load_config
+from src.factors import compute_all_factors
+from src.metrics import compute_cagr, compute_max_drawdown
 
 OUTPUTS_DIR = Path("outputs")
 FACTOR_LABELS = {
@@ -318,6 +325,195 @@ def render_risk_page() -> None:
     st.dataframe(stress_df, width="stretch", hide_index=True)
 
 
+def extract_day_explanation(
+    decisions_df: pd.DataFrame, target_date: dt_mod.date | str
+) -> tuple[pd.Series, bool]:
+    """Return decision row for `target_date` (or nearest prior trading day) and exact-match flag."""
+    ds = decisions_df.copy()
+    ds["date_dt"] = pd.to_datetime(ds["date"]).dt.date
+    target_d = pd.Timestamp(target_date).date()
+    exact = ds[ds["date_dt"] == target_d]
+    if not exact.empty:
+        return exact.iloc[0], True
+    prior = ds[ds["date_dt"] <= target_d]
+    row = prior.iloc[-1] if not prior.empty else ds.iloc[0]
+    return row, False
+
+
+def render_explain_day_page() -> None:
+    """Date picker inspecting saved factor scores, composite, thresholds, action, rule, and reason."""
+    st.header("Explain a Day (Saved Decision Audit)")
+    decisions = load_csv_output("full/decisions.csv")
+    summary = load_json_output("full/summary.json")
+    entry_thr = float(summary["entry_threshold"])
+    exit_thr = float(summary["exit_threshold"])
+
+    dates = pd.to_datetime(decisions["date"]).dt.date
+    picked = st.date_input(
+        "Pick a date",
+        value=dates.max(),
+        min_value=dates.min(),
+        max_value=dates.max(),
+    )
+    row, is_exact = extract_day_explanation(decisions, picked)
+    if not is_exact:
+        st.caption(f"Selected {picked} is not an NSE trading day; showing nearest trading day `{row['date']}`.")
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Trading Date", str(row["date"]))
+    c2.metric("Action", str(row["action"]))
+    comp = float(row["composite"])
+    c3.metric("Composite", f"{comp:+.3f}" if pd.notna(comp) else "NaN")
+    c4.metric("Entry / Exit Thr", f"{entry_thr:+.3f} / {exit_thr:+.3f}")
+    c5.metric("Rule", str(row["rule"]))
+
+    st.info(f"**Reason:** {row['reason']}")
+
+    scores_df = pd.DataFrame(
+        [
+            {"Factor": label, "Score": float(row[col]) if pd.notna(row[col]) else 0.0}
+            for col, label in FACTOR_LABELS.items()
+        ]
+    )
+    fig = px.bar(
+        scores_df,
+        x="Score",
+        y="Factor",
+        orientation="h",
+        range_x=[-1, 1],
+        color="Score",
+        color_continuous_scale=["#dc2626", "#cbd5e1", "#16a34a"],
+        color_continuous_midpoint=0.0,
+        text=scores_df["Score"].map(lambda v: f"{v:+.3f}"),
+        title=f"Five Factor Scores on {row['date']}",
+    )
+    fig.update_layout(height=320, coloraxis_showscale=False)
+    st.plotly_chart(fig, width="stretch")
+
+
+@st.cache_data(show_spinner=False)
+def _load_what_if_inputs() -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
+    cfg = load_config("config.yaml")
+    market = load_cached_dataset("config.yaml")
+    factors = compute_all_factors(market, cfg)
+    return cfg, market, factors
+
+
+def run_exploratory_what_if(
+    position_cap_pct: float,
+    stop_atr_mult: float,
+    period: str = "holdout",
+) -> dict[str, Any]:
+    """Run an in-memory exploratory backtest on a copied config without writing any files."""
+    cfg, market, factors = _load_what_if_inputs()
+    cfg_copy = copy.deepcopy(cfg)
+    cfg_copy["risk"]["max_position_pct"] = float(position_cap_pct)
+    cfg_copy["risk"]["stop_atr_mult"] = float(stop_atr_mult)
+
+    pcfg = cfg_copy["periods"]
+    period_bounds = {
+        "train": (pcfg["train_start"], pcfg["train_end"]),
+        "validation": (pcfg["val_start"], pcfg["val_end"]),
+        "holdout": (pcfg["holdout_start"], None),
+        "full": (pcfg["train_start"], None),
+    }
+    start_dt, end_dt = period_bounds[period]
+    res = run_backtest(
+        market,
+        factors,
+        cfg_copy,
+        entry_threshold=float(cfg_copy["engine"]["entry_threshold"]),
+        exit_threshold=float(cfg_copy["engine"]["exit_threshold"]),
+        start_date=start_dt,
+        end_date=end_dt,
+    )
+    eq = res.equity_curve["equity"]
+    return {
+        "equity": eq,
+        "final_equity": float(eq.iloc[-1]),
+        "cagr": compute_cagr(eq),
+        "max_drawdown": compute_max_drawdown(eq),
+        "trade_count": len(res.trades),
+        "win_rate": float((res.trades["net_pnl"] > 0).mean()) if not res.trades.empty else 0.0,
+    }
+
+
+def render_what_if_page() -> None:
+    """Exploratory sliders for position cap and ATR stop multiple (writes zero files)."""
+    st.header("What-If Risk Explorer (Exploratory — Read-Only)")
+    st.warning(
+        "**Exploratory Analysis Only:** Runs `run_backtest` in memory on a copy of `config.yaml`. "
+        "Does not overwrite frozen thresholds, saved results, or any files on disk."
+    )
+
+    c1, c2, c3 = st.columns(3)
+    period = c1.selectbox("Period", ["holdout", "validation", "train", "full"], index=0, key="whatif_period")
+    cap_pct = c2.slider("Position Cap (% Equity)", min_value=5, max_value=100, value=30, step=5)
+    atr_mult = c3.slider("ATR Stop Multiple", min_value=1.0, max_value=5.0, value=2.0, step=0.5)
+
+    exp_res = run_exploratory_what_if(cap_pct / 100.0, atr_mult, period=period)
+    base_summary = load_json_output(f"{period}/summary.json")["summary"]
+    base_eq = load_csv_output(f"{period}/equity_curve.csv", parse_dates=["date"]).set_index("date")["equity"]
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Exploratory Final Equity", f"₹{exp_res['final_equity']:,.0f}", f"vs ₹{base_summary['final_equity']:,.0f} frozen")
+    m2.metric("Exploratory CAGR", f"{exp_res['cagr']:.2%}", f"{exp_res['cagr'] - base_summary['cagr']:+.2%}")
+    m3.metric("Exploratory Max DD", f"{exp_res['max_drawdown']:.2%}", f"{exp_res['max_drawdown'] - base_summary['max_drawdown']:+.2%}")
+    m4.metric("Trades (Win%)", f"{exp_res['trade_count']} ({exp_res['win_rate']:.1%})")
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=base_eq.index, y=base_eq, name="Frozen Baseline (30% cap, 2.0×ATR)", line={"width": 2.2, "color": "#2563eb"}))
+    fig.add_trace(go.Scatter(x=exp_res["equity"].index, y=exp_res["equity"], name=f"Exploratory ({cap_pct}% cap, {atr_mult:.1f}×ATR)", line={"width": 2.2, "dash": "dash", "color": "#16a34a"}))
+    fig.update_layout(title=f"Exploratory Equity Curve ({period}) — Not Official Headline", yaxis_title="Equity (₹)", height=380)
+    st.plotly_chart(fig, width="stretch")
+
+
+def compute_cost_breakdown_from_trades(trades: pd.DataFrame) -> dict[str, float]:
+    """Compute Gross PnL, Total Costs, and Net PnL directly from a saved trades DataFrame."""
+    if trades.empty:
+        return {"gross_pnl": 0.0, "total_costs": 0.0, "explicit_costs": 0.0, "slippage_costs": 0.0, "net_pnl": 0.0}
+    return {
+        "gross_pnl": float(trades["raw_gross_pnl"].sum()),
+        "total_costs": float(trades["costs"].sum()),
+        "explicit_costs": float(trades["explicit_costs"].sum()),
+        "slippage_costs": float(trades["slippage_costs"].sum()),
+        "net_pnl": float(trades["net_pnl"].sum()),
+    }
+
+
+def render_costs_page() -> None:
+    """Gross PnL vs Total Costs vs Net PnL computed directly from saved trades."""
+    st.header("Costs Analysis (Computed from Trades)")
+    period = st.selectbox("Period", ["full", "holdout", "validation", "train"], index=0, key="costs_period")
+    trades = load_csv_output(f"{period}/trades.csv")
+    stats = compute_cost_breakdown_from_trades(trades)
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Raw Gross PnL", f"₹{stats['gross_pnl']:,.0f}")
+    c2.metric("Total Costs", f"₹{stats['total_costs']:,.0f}")
+    c3.metric("Explicit Statutory vs Slippage", f"₹{stats['explicit_costs']:,.0f} / ₹{stats['slippage_costs']:,.0f}")
+    c4.metric("Net PnL", f"₹{stats['net_pnl']:,.0f}")
+
+    bar_df = pd.DataFrame(
+        [
+            {"Component": "Raw Gross PnL", "Amount (₹)": stats["gross_pnl"]},
+            {"Component": "Total Costs", "Amount (₹)": stats["total_costs"]},
+            {"Component": "Net PnL", "Amount (₹)": stats["net_pnl"]},
+        ]
+    )
+    fig = px.bar(
+        bar_df,
+        x="Component",
+        y="Amount (₹)",
+        color="Component",
+        color_discrete_map={"Raw Gross PnL": "#2563eb", "Total Costs": "#f59e0b", "Net PnL": "#dc2626" if stats["net_pnl"] < 0 else "#16a34a"},
+        text=bar_df["Amount (₹)"].map(lambda v: f"₹{v:,.0f}"),
+        title=f"Gross PnL vs. Total Costs vs. Net PnL ({period})",
+    )
+    fig.update_layout(height=360, showlegend=False)
+    st.plotly_chart(fig, width="stretch")
+
+
 def main() -> None:
     st.set_page_config(page_title="5-Factor System — RELIANCE.NS", layout="wide")
     st.title("5-Factor Trading Decision System — RELIANCE.NS")
@@ -325,10 +521,13 @@ def main() -> None:
 
     pages = {
         "Today": render_today_page,
+        "Explain a day": render_explain_day_page,
         "Performance": render_performance_page,
         "Trades": render_trades_page,
+        "Costs": render_costs_page,
         "Factors (F5 Story)": render_factors_page,
         "Risk & Stress": render_risk_page,
+        "What-if": render_what_if_page,
     }
     choice = st.sidebar.radio("Navigation", list(pages.keys()), index=0)
     try:
