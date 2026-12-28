@@ -1,4 +1,4 @@
-# Quorum — Causal 5-Factor Trading Decision System (`RELIANCE.NS`)
+# Quorum — No-Lookahead 5-Factor Trading Decision System (`RELIANCE.NS`)
 
 [![Live App](https://img.shields.io/badge/Streamlit_Live-quorum--5f.streamlit.app-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://quorum-5f.streamlit.app/)
 [![CI](https://github.com/rohitsagar9/quorum-5f/actions/workflows/tests.yml/badge.svg)](https://github.com/rohitsagar9/quorum-5f/actions/workflows/tests.yml)
@@ -115,14 +115,5 @@ app.py                    Single-page dark Quorum Streamlit dashboard (Market, D
 REPORT.md                 Full backtest audit report with factor scorecard, yearly breakdown, and target audit
 ONE_PAGE.md               Concise <=450-word executive summary
 AI_LOG.md                 Gate 4 decision record, caught bugs log, and rejected post-holdout ideas
-DEMO_SCRIPT.md            Short demo guide & live-call rehearsal checklist
+DEMO_SCRIPT.md            Short demo guide & rehearsal checklist
 ```
-
----
-
-## Live-Call Edit Guide
-
-- **Adjust entry / exit thresholds:** `engine.entry_threshold` / `engine.exit_threshold` in `config.yaml` (`decide_action()` in `src/engine.py`).
-- **Change ATR stop or 30% position cap:** `risk.stop_atr_mult` / `risk.max_position_pct` in `config.yaml` (`src/risk.py`).
-- **Update equity delivery taxes:** `costs` block in `config.yaml`.
-- **Modify a factor:** edit one pure function in `src/factors.py` (`FACTOR_COLUMNS`).
