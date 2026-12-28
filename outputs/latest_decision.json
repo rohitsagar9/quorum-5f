@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-24",
+  "action": "STAY OUT",
+  "rule": "BELOW_ENTRY",
+  "composite": -0.23077475984897547,
+  "f1_rel_strength": -0.6998309394732263,
+  "f2_trend": -0.4107348760950644,
+  "f3_pullback": 0.0,
+  "f4_fear": 0.376984126984127,
+  "f5_delivery": -0.4202921106607137,
+  "close": 1228.800048828125,
+  "atr14": 23.335710797991073,
+  "planned_qty": 0,
+  "planned_stop": 0.0,
+  "reason": "Composite -0.231 < entry threshold +0.159; held back by Relative Strength (-0.70), Delivery Conviction (-0.42).",
+  "entry_threshold": 0.15872504108923408,
+  "exit_threshold": 0.020474337718855384
+}

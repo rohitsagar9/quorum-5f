@@ -1,0 +1,112 @@
+{
+  "summary": {
+    "start_date": "2012-01-02",
+    "end_date": "2021-12-31",
+    "trading_days": 2463,
+    "initial_capital": 1000000.0,
+    "final_equity": 1039369.0215235916,
+    "total_return": 0.03936902152359156,
+    "cagr": 0.003870439209296306,
+    "max_drawdown": -0.09986473616971592,
+    "sharpe": -2.238252821457694,
+    "sharpe_rf0": 0.1757747684645307,
+    "risk_free_rate": 0.06,
+    "exposure": 0.3471376370280146,
+    "avg_capital_invested_pct": 0.051992758194334784,
+    "cagr_per_capital_invested": 0.07444189044231231,
+    "cash_rate": 0.06,
+    "final_equity_with_cash": 1782966.0904741443,
+    "cagr_with_cash": 0.059557735500501474,
+    "sharpe_with_cash": 0.0502261578812472,
+    "max_drawdown_with_cash": -0.03365174533225068,
+    "trade_count": 131,
+    "win_rate": 0.42748091603053434,
+    "avg_win_inr": 5786.050269370627,
+    "avg_loss_inr": -3795.330580815507,
+    "avg_win_pct": 0.04466842086874082,
+    "avg_loss_pct": -0.026406026747631577,
+    "avg_hold_days": 6.717557251908397,
+    "raw_gross_pnl_inr": 102389.92745857635,
+    "explicit_costs_inr": 44112.56410612957,
+    "slippage_costs_inr": 18908.341828856854,
+    "total_costs_inr": 63020.905934986426,
+    "realized_net_pnl_inr": 39369.021523592084,
+    "months_hitting_target_count": 6,
+    "pause_count": 1,
+    "permanent_stop_triggered": false,
+    "worst_trade_pct": -0.05876757399882219,
+    "worst_trade_inr": -10940.056127788963
+  },
+  "risk": {
+    "pause_count": 1,
+    "pause_events": [
+      {
+        "date": "2015-12-04",
+        "equity": 964180.31,
+        "peak_equity": 1048440.33,
+        "dd_from_peak": -0.0804,
+        "dd_from_ref": -0.0804
+      }
+    ],
+    "permanent_stop_triggered": false,
+    "permanent_stop_date": null,
+    "worst_trade_pct": -0.05876757399882219,
+    "worst_trade_inr": -10940.056127788963
+  },
+  "benchmarks": {
+    "buy_and_hold": {
+      "name": "Buy & Hold (100%)",
+      "final_equity": 6849338.566925086,
+      "cagr": 0.210789835688304,
+      "max_drawdown": -0.4508709505641635,
+      "sharpe": 0.6243885333817137,
+      "sharpe_rf0": 0.8288443230301823,
+      "exposure": 1.0
+    },
+    "buy_and_hold_scaled": {
+      "name": "Buy & Hold (5.2% avg capital)",
+      "final_equity": 1140123.167506826,
+      "cagr": 0.01196871772149155,
+      "max_drawdown": -0.0287035842195279,
+      "sharpe": -3.1035454317942963,
+      "sharpe_rf0": 0.8288443230301824,
+      "exposure": 0.051992758194334784
+    },
+    "sma200": {
+      "name": "200-Day SMA Rule",
+      "final_equity": 1996326.522400691,
+      "cagr": 0.07160687837358726,
+      "max_drawdown": -0.431560547329354,
+      "sharpe": 0.16777931932430795,
+      "sharpe_rf0": 0.4267754913408553,
+      "exposure": 0.7681688997157937
+    },
+    "random_entry": {
+      "n_runs": 1000,
+      "calibrated_p_enter": 0.1960099585132089,
+      "target_exposure": 0.3471376370280146,
+      "mean_random_exposure": 0.3296841250507511,
+      "mean_random_trades": 246.823,
+      "permanent_stop_rate": 0.284,
+      "p05_cagr": -0.010657175101265287,
+      "median_cagr": -0.0049044490185833345,
+      "p95_cagr": 0.009530994993395348,
+      "p05_max_drawdown": -0.12646761344790142,
+      "median_max_drawdown": -0.10258203122051823,
+      "p95_max_drawdown": -0.07120574487100373,
+      "p05_sharpe_rf0": -0.7008305090775465,
+      "median_sharpe_rf0": -0.18794595293022354,
+      "p95_sharpe_rf0": 0.294741433198363,
+      "p05_sharpe": -4.491243356839148,
+      "median_sharpe": -2.5905847890716354,
+      "p95_sharpe": -1.3568151590649387,
+      "system_cagr_percentile": 89.3,
+      "system_sharpe_percentile": 72.6,
+      "system_sharpe_rf0_percentile": 90.5,
+      "system_max_drawdown_percentile": 57.49999999999999
+    }
+  },
+  "bootstrap": {},
+  "entry_threshold": 0.15872504108923408,
+  "exit_threshold": 0.020474337718855384
+}

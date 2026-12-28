@@ -1,0 +1,121 @@
+{
+  "summary": {
+    "start_date": "2024-01-01",
+    "end_date": "2026-12-24",
+    "trading_days": 736,
+    "initial_capital": 1000000.0,
+    "final_equity": 960909.8233850701,
+    "total_return": -0.03909017661492997,
+    "cagr": -0.013297050847874803,
+    "max_drawdown": -0.08088801589624073,
+    "sharpe": -2.3483792109744575,
+    "sharpe_rf0": -0.4339343457421823,
+    "risk_free_rate": 0.06,
+    "exposure": 0.27309782608695654,
+    "avg_capital_invested_pct": 0.0753167894163591,
+    "cagr_per_capital_invested": -0.17654829621543364,
+    "cash_rate": 0.06,
+    "final_equity_with_cash": 1124421.6348387853,
+    "cagr_with_cash": 0.04015323319629971,
+    "sharpe_with_cash": -0.5783306705303245,
+    "max_drawdown_with_cash": -0.04191735519249029,
+    "trade_count": 30,
+    "win_rate": 0.5,
+    "avg_win_inr": 4801.174324535779,
+    "avg_loss_inr": -7407.1860988644385,
+    "avg_win_pct": 0.01698710865926235,
+    "avg_loss_pct": -0.026126715863473905,
+    "avg_hold_days": 6.933333333333334,
+    "raw_gross_pnl_inr": -12144.136507839217,
+    "explicit_costs_inr": 18733.503005179595,
+    "slippage_costs_inr": 8212.537101912096,
+    "total_costs_inr": 26946.04010709169,
+    "realized_net_pnl_inr": -39090.17661492989,
+    "months_hitting_target_count": 1,
+    "pause_count": 1,
+    "permanent_stop_triggered": false,
+    "worst_trade_pct": -0.042206590507559705,
+    "worst_trade_inr": -10849.716144989341
+  },
+  "risk": {
+    "pause_count": 1,
+    "pause_events": [
+      {
+        "date": "2026-12-03",
+        "equity": 961317.48,
+        "peak_equity": 1045476.33,
+        "dd_from_peak": -0.0805,
+        "dd_from_ref": -0.0805
+      }
+    ],
+    "permanent_stop_triggered": false,
+    "permanent_stop_date": null,
+    "worst_trade_pct": -0.042206590507559705,
+    "worst_trade_inr": -10849.716144989341
+  },
+  "benchmarks": {
+    "buy_and_hold": {
+      "name": "Buy & Hold (100%)",
+      "final_equity": 950797.4398497534,
+      "cagr": -0.017476427706567765,
+      "max_drawdown": -0.27644801850667255,
+      "sharpe": -0.22670815346934794,
+      "sharpe_rf0": 0.03186943403948106,
+      "exposure": 1.0
+    },
+    "buy_and_hold_scaled": {
+      "name": "Buy & Hold (7.5% avg capital)",
+      "final_equity": 1003228.1218076503,
+      "cagr": 0.0003889688652587431,
+      "max_drawdown": -0.022948544924048297,
+      "sharpe": -3.401330381202044,
+      "sharpe_rf0": 0.03186943403948113,
+      "exposure": 0.0753167894163591
+    },
+    "sma200": {
+      "name": "200-Day SMA Rule",
+      "final_equity": 979607.5710825863,
+      "cagr": -0.007580847849991024,
+      "max_drawdown": -0.220843979042032,
+      "sharpe": -0.3497266413844884,
+      "sharpe_rf0": 0.02703900881413109,
+      "exposure": 0.5407608695652174
+    },
+    "random_entry": {
+      "n_runs": 1000,
+      "calibrated_p_enter": 0.11638041293155389,
+      "target_exposure": 0.27309782608695654,
+      "mean_random_exposure": 0.2616902173913044,
+      "mean_random_trades": 59.636,
+      "permanent_stop_rate": 0.063,
+      "p05_cagr": -0.034830248091171,
+      "median_cagr": -0.02115612654976673,
+      "p95_cagr": 0.0022178357391684804,
+      "p05_max_drawdown": -0.11010539772352215,
+      "median_max_drawdown": -0.08312633326401647,
+      "p95_max_drawdown": -0.04460660673432489,
+      "p05_sharpe_rf0": -1.5603619001999705,
+      "median_sharpe_rf0": -0.7696727175686466,
+      "p95_sharpe_rf0": 0.0930646355772577,
+      "p05_sharpe": -4.230210526578408,
+      "median_sharpe": -2.813705927877421,
+      "p95_sharpe": -1.7823503105244418,
+      "system_cagr_percentile": 71.6,
+      "system_sharpe_percentile": 77.0,
+      "system_sharpe_rf0_percentile": 73.5,
+      "system_max_drawdown_percentile": 56.8
+    }
+  },
+  "bootstrap": {
+    "n_runs": 1000,
+    "block_size": 20,
+    "cagr_p05": -0.049008070973720674,
+    "cagr_median": -0.016929342940993408,
+    "cagr_p95": 0.012498307091600606,
+    "sharpe_p05": -3.9368813417828763,
+    "sharpe_median": -2.6527388429045136,
+    "sharpe_p95": -1.3942578142275062
+  },
+  "entry_threshold": 0.15872504108923408,
+  "exit_threshold": 0.020474337718855384
+}
