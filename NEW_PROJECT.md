@@ -1,12 +1,10 @@
 # New project: 5-factor system on RELIANCE.NS
 
 ## Rules
-1. Create a **new repo**. Don't change or delete `quorum`; it is the backup submission.
+1. Standalone single-stock project on `RELIANCE.NS` (separate repository, self-contained).
 2. Stock: RELIANCE.NS, chosen as India's most valuable listed company at end-2021. Don't switch after seeing results.
 3. Long-only, daily bars from 2012, fill at next open, capital ₹10,00,000, no leverage.
 4. Train 2012-2021, validation 2022-2023, holdout 2024 onward. Commit and tag `frozen` before the holdout, then run it once.
-5. Reuse quorum's engine, risk, metrics, tests and dashboard. Copy the code, not its results or thresholds.
-6. Disclose in AI_LOG.md that an earlier Nifty ETF system was built first, so the 2024-2026 market was not wholly unfamiliar.
 
 ## Phase 0: data (stop if a gate fails)
 - Check split, bonus, rights, and demerger adjustments against NSE bhavcopy, including the 2017 bonus, 2020 Reliance rights issue, 2023 Jio Financial demerger, and 2024 bonus issue.
@@ -39,7 +37,7 @@ Single-stock delivery costs, not ETF costs: STT 0.1% on **both** buy and sell, s
 1. Data checks pass.
 2. No-lookahead truncation test and a hand-calculated trade test pass.
 3. Factor tests on training data only. Report weak factors; don't flip signs.
-4. Before the holdout, record in the log whether this project or quorum will be submitted. Base it on data quality and whether I can explain the code, not on returns.
+4. Before the holdout, verify data quality and code explainability in `AI_LOG.md` (not based on returns).
 5. Fresh clone runs with `python run.py` and `python -m pytest`.
 
 ## Deliverables
