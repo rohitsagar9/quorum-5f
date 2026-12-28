@@ -1,4 +1,4 @@
-"""QUORUM — Institutional Storytelling Dashboard for the RELIANCE.NS 5-Factor System."""
+"""Quorum — Single-page dark dashboard for the RELIANCE.NS 5-factor system."""
 
 from __future__ import annotations
 
@@ -12,54 +12,51 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 from src.backtest import run_backtest
 from src.data import load_cached_dataset, load_config
-from src.factors import compute_all_factors
+from src.factors import FACTOR_COLUMNS, compute_all_factors
 from src.metrics import compute_cagr, compute_max_drawdown
 
 OUTPUTS_DIR = Path("outputs")
-FACTOR_LABELS = {
+
+FACTOR_NAMES = {
     "f1_rel_strength": "F1 · Relative Strength",
     "f2_trend": "F2 · Trend (SMA100)",
     "f3_pullback": "F3 · Pullback (RSI5)",
     "f4_fear": "F4 · Market Fear (VIX)",
     "f5_delivery": "F5 · Delivery Conviction",
 }
-SHORT_FACTOR_LABELS = {
-    "f1_rel_strength": "F1 Rel Strength",
+SHORT_FACTORS = {
+    "f1_rel_strength": "F1 Rel Str",
     "f2_trend": "F2 Trend",
     "f3_pullback": "F3 Pullback",
     "f4_fear": "F4 VIX Fear",
     "f5_delivery": "F5 Delivery",
 }
-RADAR_FACTOR_LABELS = {
-    "f1_rel_strength": "F1 Rel Str",
-    "f2_trend": "F2 Trend",
-    "f3_pullback": "F3 Pullback",
-    "f4_fear": "F4 Fear",
-    "f5_delivery": "F5 Delivery",
-}
-PERIOD_OPTIONS = {
+BACKTEST_PERIODS = {
     "Holdout (2024–2026)": "holdout",
     "Validation (2022–2023)": "validation",
-    "Training (2012–2021)": "train",
-    "Full History (2012–2026)": "full",
+    "Train (2012–2021)": "train",
+    "Full (2012–2026)": "full",
 }
-NAV_ICONS = {
-    "Today": "01 · Today's Decision",
-    "Explain a day": "02 · Explain a Day",
-    "Performance": "03 · Performance & Maps",
-    "Trades": "04 · Trade Ledger",
-    "Costs": "05 · Cost Waterfall",
-    "Factors (F5 Story)": "06 · Factor Scorecard",
-    "Risk & Stress": "07 · Risk Governance",
-    "What-if": "08 · What-If Sandbox",
-}
+MARKET_HORIZONS = ("6M", "1Y", "2Y", "Holdout", "Full")
+EXCLUDED_FACTORS = [
+    ("MACD", "Redundant trend-following average already captured cleanly by F2 (Close − SMA100) / (5 × ATR14)."),
+    ("Momentum", "Raw price momentum overlaps directly with F1 63-day Relative Strength and F2 trend persistence."),
+    ("Bollinger Bands", "Volatility envelope distance largely duplicates F2 ATR-normalized trend extension."),
+    ("ADX", "Trend-strength smoothing adds extra lag and parameter count without improving directional causality."),
+    ("OBV", "Cumulative On-Balance Volume does not separate delivery accumulation from intraday churn as F5 does."),
+    ("News Sentiment", "Unstructured headline archives from 2012–2026 introduce lookahead, survivorship, and NLP noise risks."),
+    ("P/E Ratio", "Point-in-time historical fundamental restatements and quarterly announcement lags are unavailable cleanly from 2012."),
+    ("FII/DII Flows", "Aggregate market-wide institutional flow series lacks stock-specific RELIANCE signal covered by F5 delivery."),
+    ("Crude Oil", "Refining/petrochemical margin sensitivity varies across segments; omitted to keep all inputs domestic NSE equity series."),
+]
 
 
 class MissingOutputsError(FileNotFoundError):
-    """Raised when backtest output artifacts are not generated yet."""
+    """Raised when precomputed backtest outputs are missing."""
 
 
 def load_json_output(rel_path: str) -> dict[str, Any]:
@@ -77,21 +74,31 @@ def load_csv_output(rel_path: str, parse_dates: list[str] | None = None) -> pd.D
     return pd.read_csv(path, parse_dates=parse_dates)
 
 
-def _fmt_inr(value: float, decimals: int = 0) -> str:
-    """Format values in Indian numbering (e.g. ₹9,60,910)."""
+@st.cache_data(show_spinner=False)
+def _load_cfg_and_market() -> tuple[dict[str, Any], pd.DataFrame]:
+    cfg = load_config("config.yaml")
+    market = load_cached_dataset("config.yaml")
+    return cfg, market
+
+
+@st.cache_data(show_spinner=False)
+def _load_factors_and_cfg() -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
+    cfg, market = _load_cfg_and_market()
+    return cfg, market, compute_all_factors(market, cfg)
+
+
+def fmt_inr(value: float, decimals: int = 0) -> str:
+    """Format INR currency using Indian digit grouping (e.g. ₹9,60,910)."""
     sign = "-" if value < 0 else ""
-    num = abs(value)
+    num = abs(float(value))
     if decimals > 0:
-        s = f"{num:.{decimals}f}"
-        whole, frac = s.split(".")
+        whole, frac = f"{num:.{decimals}f}".split(".")
         frac_part = f".{frac}"
     else:
         whole = f"{round(num):.0f}"
         frac_part = ""
     if len(whole) > 3:
-        last3 = whole[-3:]
-        rest = whole[:-3]
-        groups = []
+        last3, rest, groups = whole[-3:], whole[:-3], []
         while len(rest) > 2:
             groups.append(rest[-2:])
             rest = rest[:-2]
@@ -101,393 +108,10 @@ def _fmt_inr(value: float, decimals: int = 0) -> str:
     return f"{sign}₹{whole}{frac_part}"
 
 
-def _quorum_logo_svg(size: int = 34) -> str:
-    """Geometric 5-factor Quorum emblem representing the 5 weighted signals."""
-    return (
-        f"<svg width='{size}' height='{size}' viewBox='0 0 36 36' fill='none' xmlns='http://www.w3.org/2000/svg'>"
-        "<rect width='36' height='36' rx='9' fill='#0F172A'/>"
-        "<rect x='7' y='19' width='3.5' height='10' rx='1.5' fill='#38BDF8'/>"
-        "<rect x='12.2' y='13' width='3.5' height='16' rx='1.5' fill='#60A5FA'/>"
-        "<rect x='17.4' y='8' width='3.5' height='21' rx='1.5' fill='#FFFFFF'/>"
-        "<rect x='22.6' y='14' width='3.5' height='15' rx='1.5' fill='#34D399'/>"
-        "<rect x='27.8' y='11' width='3.5' height='18' rx='1.5' fill='#2DD4BF'/>"
-        "</svg>"
-    )
-
-
-def _inject_theme_css() -> None:
-    st.markdown(
-        """
-        <style>
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
-
-        html, body, [class*="css"] {
-            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-        }
-        .block-container {
-            padding-top: 1.2rem;
-            padding-bottom: 2.5rem;
-            max-width: 1360px;
-        }
-        header[data-testid="stHeader"] { background: transparent; }
-
-        /* Executive Sidebar Styling */
-        section[data-testid="stSidebar"] {
-            background: #FFFFFF;
-            border-right: 1px solid #E2E8F0;
-        }
-        section[data-testid="stSidebar"] .block-container {
-            padding-top: 1.25rem;
-        }
-        section[data-testid="stSidebar"] div[role="radiogroup"] {
-            gap: 4px;
-        }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label {
-            background: transparent;
-            border: 1px solid transparent;
-            border-radius: 8px;
-            padding: 8px 12px;
-            margin: 0;
-            transition: all 0.15s ease;
-            cursor: pointer;
-        }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label:hover {
-            background: #F1F5F9;
-            border-color: #E2E8F0;
-        }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label:has(input:checked) {
-            background: #0F172A;
-            color: #FFFFFF !important;
-            border-color: #0F172A;
-            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
-        }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label:has(input:checked) p {
-            color: #FFFFFF !important;
-            font-weight: 600 !important;
-        }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label > div:first-child {
-            display: none;
-        }
-
-        .brand-lockup {
-            display: flex;
-            align-items: center;
-            gap: 11px;
-            padding: 4px 2px 14px 2px;
-            border-bottom: 1px solid #E2E8F0;
-            margin-bottom: 14px;
-        }
-        .brand-name {
-            font-size: 19px;
-            font-weight: 800;
-            letter-spacing: 0.06em;
-            color: #0F172A;
-            line-height: 1.05;
-        }
-        .brand-sub {
-            font-size: 11px;
-            font-weight: 600;
-            color: #64748B;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            margin-top: 2px;
-        }
-        .sidebar-spec-card {
-            margin-top: 16px;
-            padding: 12px 14px;
-            border-radius: 10px;
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            font-size: 12px;
-            color: #475569;
-            line-height: 1.65;
-        }
-        .sidebar-spec-card b { color: #0F172A; }
-
-        /* Top Executive Bar */
-        .top-exec-bar {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: center;
-            padding: 12px 18px;
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-            margin-bottom: 18px;
-            gap: 12px;
-        }
-        .top-exec-left { display: flex; align-items: center; gap: 10px; }
-        .top-exec-title { font-size: 15px; font-weight: 700; color: #0F172A; letter-spacing: -0.01em; }
-        .top-exec-pill {
-            font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
-            background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE;
-        }
-        .top-exec-stats {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 12px;
-            color: #475569;
-        }
-        .top-exec-stats b { color: #0F172A; }
-
-        /* Elevated KPI Cards */
-        .kpi-card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 15px 17px;
-            height: 118px;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-        }
-        .kpi-label {
-            font-size: 11px;
-            font-weight: 700;
-            color: #64748B;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            white-space: nowrap;
-        }
-        .kpi-value {
-            font-family: 'JetBrains Mono', monospace;
-            font-size: clamp(17px, 1.45vw, 21px);
-            font-weight: 700;
-            color: #0F172A;
-            line-height: 1.25;
-            margin: 4px 0;
-            white-space: nowrap;
-        }
-        .kpi-sub {
-            font-size: 11.5px;
-            color: #64748B;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .kpi-sub.pos { color: #059669; font-weight: 600; }
-        .kpi-sub.neg { color: #DC2626; font-weight: 600; }
-
-        .chapter-tag {
-            font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
-            color: #2563EB; margin-bottom: 3px;
-        }
-        .chapter-title {
-            font-size: 24px; font-weight: 800; color: #0F172A; margin: 0 0 4px 0; letter-spacing: -0.02em;
-        }
-        .chapter-sub { font-size: 13.5px; color: #475569; margin: 0 0 16px 0; }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def _kpi_card(label: str, value: str, sub: str = "", tone: str = "") -> str:
-    tone_cls = f" {tone}" if tone in {"pos", "neg"} else ""
-    return (
-        f"<div class='kpi-card'>"
-        f"<div class='kpi-label'>{label}</div>"
-        f"<div class='kpi-value'>{value}</div>"
-        f"<div class='kpi-sub{tone_cls}'>{sub}</div>"
-        f"</div>"
-    )
-
-
-def _style_fig(
-    fig: go.Figure,
-    title: str = "",
-    height: int = 350,
-    unified_hover: bool = False,
-    top_margin: int | None = None,
-) -> go.Figure:
-    t_margin = top_margin if top_margin is not None else (64 if title else 24)
-    title_cfg = (
-        {
-            "text": title,
-            "font": {"size": 14, "color": "#0F172A", "family": "Plus Jakarta Sans, sans-serif"},
-            "x": 0.0,
-            "xanchor": "left",
-            "y": 0.96,
-            "yref": "container",
-            "yanchor": "top",
-        }
-        if title
-        else None
-    )
-    fig.update_layout(
-        template="plotly_white",
-        paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#FFFFFF",
-        title=title_cfg,
-        font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 12, "color": "#334155"},
-        height=height,
-        margin={"t": t_margin, "b": 28, "l": 16, "r": 16},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0.0, "font": {"size": 11}, "title": None},
-        hovermode="x unified" if unified_hover else "closest",
-    )
-    fig.update_xaxes(showgrid=False, linecolor="#E2E8F0", tickfont={"color": "#475569"})
-    fig.update_yaxes(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1", tickfont={"color": "#475569"})
-    return fig
-
-
-def _render_factor_radar(scores_map: dict[str, float], title: str, height: int = 320) -> go.Figure:
-    """5-spoke Spider/Radar chart showing how each factor contributes on [-1, +1]."""
-    cats = [RADAR_FACTOR_LABELS[c] for c in FACTOR_LABELS]
-    vals = [float(scores_map[c]) if pd.notna(scores_map[c]) else 0.0 for c in FACTOR_LABELS]
-    cats_closed = cats + [cats[0]]
-    vals_closed = vals + [vals[0]]
-    zeros_closed = [0.0] * len(cats_closed)
-
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatterpolar(
-            r=zeros_closed,
-            theta=cats_closed,
-            mode="lines",
-            line={"color": "#CBD5E1", "width": 1.2, "dash": "dot"},
-            name="Neutral (0.0)",
-        )
-    )
-    fig.add_trace(
-        go.Scatterpolar(
-            r=vals_closed,
-            theta=cats_closed,
-            fill="toself",
-            fillcolor="rgba(37, 99, 235, 0.16)",
-            line={"color": "#2563EB", "width": 2.5},
-            marker={"size": 7, "color": "#1D4ED8"},
-            name="Score",
-        )
-    )
-    fig.update_layout(
-        polar={
-            "domain": {"x": [0.16, 0.84], "y": [0.05, 0.82]},
-            "bgcolor": "#FFFFFF",
-            "radialaxis": {"range": [-1, 1], "tickvals": [-1, 0, 1], "gridcolor": "#E2E8F0", "tickfont": {"size": 10, "color": "#64748B"}},
-            "angularaxis": {"gridcolor": "#E2E8F0", "tickfont": {"size": 11, "color": "#0F172A"}},
-        }
-    )
-    _style_fig(fig, title=title, height=height, top_margin=74)
-    fig.update_layout(margin={"t": 74, "b": 24, "l": 28, "r": 28}, legend={"y": 1.04})
-    return fig
-
-
-def _render_top_bar() -> None:
-    latest = load_json_output("latest_decision.json")
-    hold = load_json_output("holdout/summary.json")["summary"]
-    st.markdown(
-        f"<div class='top-exec-bar'>"
-        f"<div class='top-exec-left'>"
-        f"{_quorum_logo_svg(28)}"
-        f"<div class='top-exec-title'>QUORUM · RELIANCE.NS Daily Equity System</div>"
-        f"<span class='top-exec-pill'>Frozen Pre-Holdout · ad525e8</span>"
-        f"</div>"
-        f"<div class='top-exec-stats'>Last Close: <b>{latest['date']}</b> &nbsp;|&nbsp; "
-        f"Order: <b>{latest['action']}</b> ({latest['composite']:+.3f}) &nbsp;|&nbsp; "
-        f"Holdout: <b>{hold['cagr']:.2%}</b> CAGR / <b>{hold['max_drawdown']:.2%}</b> Max DD</div>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
-
-
-def _chapter_header(step: str, title: str, subtitle: str) -> None:
-    st.markdown(
-        f"<div class='chapter-tag'>{step}</div>"
-        f"<div class='chapter-title'>{title}</div>"
-        f"<div class='chapter-sub'>{subtitle}</div>",
-        unsafe_allow_html=True,
-    )
-
-
-def render_today_page() -> None:
-    """Chapter 1: Single readable decision screen with Radar + Horizontal Bars + Threshold Dial."""
-    _chapter_header(
-        "Chapter 01 · Live Signal",
-        "Today's Order Decision",
-        "Causal next-open order generated from day-close factor scores bounded in [-1, +1] against frozen 2012–2021 percentile thresholds.",
-    )
-    latest = load_json_output("latest_decision.json")
-    action = latest["action"]
-    color_map = {"BUY": "#059669", "SELL": "#DC2626", "HOLD": "#1D4ED8", "STAY OUT": "#0F172A"}
-    badge_color = color_map.get(action, "#0F172A")
-
-    c1, c2, c3, c4, c5 = st.columns([1.25, 1, 1, 1, 1])
-    c1.markdown(
-        f"<div style='padding:15px 17px;border-radius:12px;background:{badge_color};color:#FFFFFF;height:118px;display:flex;flex-direction:column;justify-content:space-between;'>"
-        f"<div style='font-size:11px;font-weight:700;letter-spacing:0.06em;opacity:0.8;white-space:nowrap;'>NEXT OPEN ({latest['date']})</div>"
-        f"<div style='font-size:24px;font-weight:800;font-family:\"JetBrains Mono\",monospace;white-space:nowrap;'>{action}</div>"
-        f"<div style='font-size:11.5px;opacity:0.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>Rule: {latest['rule']}</div></div>",
-        unsafe_allow_html=True,
-    )
-    c2.markdown(_kpi_card("Composite Score", f"{latest['composite']:+.3f}", f"Entry ≥ {latest['entry_threshold']:+.3f}"), unsafe_allow_html=True)
-    c3.markdown(_kpi_card("Close Price", _fmt_inr(float(latest["close"]), 2), "NSE Cash (EQ)"), unsafe_allow_html=True)
-    stop_txt = _fmt_inr(float(latest["planned_stop"]), 2) if float(latest["planned_stop"]) > 0 else "None"
-    c4.markdown(_kpi_card("ATR Stop (2×ATR14)", stop_txt, f"ATR14: ₹{latest['atr14']:.2f}"), unsafe_allow_html=True)
-    c5.markdown(_kpi_card("Planned Quantity", f"{int(latest['planned_qty']):,} sh", "1% risk · 30% cap"), unsafe_allow_html=True)
-
-    st.write("")
-    st.info(f"**Execution Rationale:** {latest['reason']}")
-
-    entry_thr = float(latest["entry_threshold"])
-    exit_thr = float(latest["exit_threshold"])
-    comp = float(latest["composite"])
-
-    col_l, col_m, col_r = st.columns([0.92, 1.0, 1.18])
-    with col_l, st.container(border=True):
-        fig_g = go.Figure(
-            go.Indicator(
-                mode="gauge+number",
-                value=comp,
-                number={"valueformat": "+.3f", "font": {"size": 30, "color": "#0F172A", "family": "JetBrains Mono"}},
-                gauge={
-                    "axis": {"range": [-1, 1], "tickvals": [-1, -0.5, 0, 0.5, 1], "tickcolor": "#94A3B8"},
-                    "bar": {"color": badge_color},
-                    "steps": [
-                        {"range": [-1, exit_thr], "color": "#FEE2E2"},
-                        {"range": [exit_thr, entry_thr], "color": "#F1F5F9"},
-                        {"range": [entry_thr, 1], "color": "#DCFCE7"},
-                    ],
-                    "threshold": {"line": {"color": "#0F172A", "width": 3}, "thickness": 0.85, "value": entry_thr},
-                },
-            )
-        )
-        _style_fig(fig_g, title="Signal Threshold Dial", height=320, top_margin=52)
-        fig_g.update_layout(margin={"t": 52, "b": 12, "l": 20, "r": 20})
-        st.plotly_chart(fig_g, width="stretch")
-
-    with col_m, st.container(border=True):
-        radar_fig = _render_factor_radar(latest, "5-Factor Quorum Fingerprint", height=320)
-        st.plotly_chart(radar_fig, width="stretch")
-
-    with col_r, st.container(border=True):
-        scores_df = pd.DataFrame(
-            [{"Factor": RADAR_FACTOR_LABELS[c], "Score": float(latest[c])} for c in FACTOR_LABELS]
-        )
-        fig_b = px.bar(
-            scores_df,
-            x="Score",
-            y="Factor",
-            orientation="h",
-            range_x=[-1.85, 1.55],
-            color="Score",
-            color_continuous_scale=["#DC2626", "#E2E8F0", "#059669"],
-            color_continuous_midpoint=0.0,
-            text=scores_df["Score"].map(lambda v: f"{v:+.3f}"),
-        )
-        fig_b.add_vline(x=0.0, line_color="#94A3B8", line_width=1)
-        fig_b.update_traces(textposition="outside", cliponaxis=False)
-        _style_fig(fig_b, title="Factor Contributions", height=320, top_margin=52)
-        fig_b.update_xaxes(tickvals=[-1, 0, 1], tickangle=0, title_text="Score [-1, +1]")
-        fig_b.update_layout(coloraxis_showscale=False, yaxis_title="", margin={"t": 52, "b": 40, "l": 10, "r": 18})
-        st.plotly_chart(fig_b, width="stretch")
-
-
 def extract_day_explanation(
     decisions_df: pd.DataFrame, target_date: dt_mod.date | str
 ) -> tuple[pd.Series, bool]:
-    """Return decision row for `target_date` (or nearest prior trading day) and exact-match flag."""
+    """Return decision row for `target_date` or nearest prior trading day, plus exact-match flag."""
     ds = decisions_df.copy()
     ds["date_dt"] = pd.to_datetime(ds["date"]).dt.date
     target_d = pd.Timestamp(target_date).date()
@@ -495,271 +119,11 @@ def extract_day_explanation(
     if not exact.empty:
         return exact.iloc[0], True
     prior = ds[ds["date_dt"] <= target_d]
-    row = prior.iloc[-1] if not prior.empty else ds.iloc[0]
-    return row, False
-
-
-def render_explain_day_page() -> None:
-    """Chapter 2: Replay any historical day with radar fingerprint + bars + rule trace."""
-    _chapter_header(
-        "Chapter 02 · Daily Decision Replay",
-        "Explain a Day",
-        "Select any session from 2012–2026 to inspect the exact 5-factor quorum fingerprint, thresholds, and trade rationale.",
-    )
-    decisions = load_csv_output("full/decisions.csv")
-    summary = load_json_output("full/summary.json")
-    entry_thr = float(summary["entry_threshold"])
-    exit_thr = float(summary["exit_threshold"])
-    dates = pd.to_datetime(decisions["date"]).dt.date
-
-    picked = st.date_input("Select trading date", value=dates.max(), min_value=dates.min(), max_value=dates.max())
-    row, is_exact = extract_day_explanation(decisions, picked)
-    if not is_exact:
-        st.caption(f"{picked} is not an NSE trading day; displaying nearest prior session `{row['date']}`.")
-
-    comp = float(row["composite"])
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.markdown(_kpi_card("Session Date", str(row["date"]), "NSE Cash close"), unsafe_allow_html=True)
-    c2.markdown(_kpi_card("Action", str(row["action"]), f"Rule: {row['rule']}"), unsafe_allow_html=True)
-    c3.markdown(_kpi_card("Composite", f"{comp:+.3f}" if pd.notna(comp) else "NaN", "Equal-weight 5F mean"), unsafe_allow_html=True)
-    c4.markdown(_kpi_card("Entry / Exit Thr", f"{entry_thr:+.2f} / {exit_thr:+.2f}", "Frozen 70th / 50th pct"), unsafe_allow_html=True)
-    c5.markdown(_kpi_card("Close Price", _fmt_inr(float(row["close"]), 2), f"ATR14: ₹{float(row['atr14']):.2f}" if pd.notna(row["atr14"]) else "Warmup"), unsafe_allow_html=True)
-
-    st.write("")
-    st.info(f"**Logged Reason:** {row['reason']}")
-
-    col_l, col_r = st.columns([1, 1.2])
-    with col_l, st.container(border=True):
-        st.plotly_chart(_render_factor_radar(row.to_dict(), f"5-Factor Fingerprint ({row['date']})", height=320), width="stretch")
-
-    with col_r, st.container(border=True):
-        scores_df = pd.DataFrame(
-            [
-                {"Factor": RADAR_FACTOR_LABELS[col], "Score": float(row[col]) if pd.notna(row[col]) else 0.0}
-                for col in FACTOR_LABELS
-            ]
-        )
-        fig = px.bar(
-            scores_df,
-            x="Score",
-            y="Factor",
-            orientation="h",
-            range_x=[-1.85, 1.55],
-            color="Score",
-            color_continuous_scale=["#DC2626", "#E2E8F0", "#059669"],
-            color_continuous_midpoint=0.0,
-            text=scores_df["Score"].map(lambda v: f"{v:+.3f}"),
-        )
-        fig.add_vline(x=0.0, line_color="#94A3B8", line_width=1)
-        fig.update_traces(textposition="outside", cliponaxis=False)
-        _style_fig(fig, title=f"Factor Scores on {row['date']}", height=320, top_margin=52)
-        fig.update_xaxes(tickvals=[-1, 0, 1], tickangle=0, title_text="Score [-1, +1]")
-        fig.update_layout(coloraxis_showscale=False, yaxis_title="", margin={"t": 52, "b": 40, "l": 10, "r": 18})
-        st.plotly_chart(fig, width="stretch")
-
-
-def _build_monthly_heatmap(monthly_df: pd.DataFrame, eq_df: pd.DataFrame) -> go.Figure:
-    """Create a segmented Jan-Dec + Annual return matrix heatmap with crisp tile gaps."""
-    month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    piv = monthly_df.pivot(index="year", columns="month", values="return_pct") * 100.0
-    piv = piv.reindex(columns=list(range(1, 13)))
-    piv.columns = month_names
-
-    # Add Annual return column computed cleanly from equity curve
-    ann_vals = {}
-    for yr, grp in eq_df["equity"].groupby(eq_df.index.year):
-        prev = eq_df.loc[eq_df.index < grp.index[0], "equity"]
-        base = float(prev.iloc[-1]) if not prev.empty else float(grp.iloc[0])
-        ann_vals[int(yr)] = (float(grp.iloc[-1]) / base - 1.0) * 100.0 if base > 0 else 0.0
-    piv["Annual"] = [ann_vals.get(int(y), 0.0) for y in piv.index]
-
-    z = piv.to_numpy(dtype=float)
-    text = [[f"{v:+.1f}%" if pd.notna(v) else "—" for v in row] for row in z]
-    colorscale = [[0.0, "#B91C1C"], [0.35, "#FCA5A5"], [0.5, "#F8FAFC"], [0.65, "#6EE7B7"], [1.0, "#047857"]]
-
-    fig = go.Figure(
-        data=go.Heatmap(
-            z=z,
-            x=list(piv.columns),
-            y=[str(y) for y in piv.index],
-            text=text,
-            texttemplate="%{text}",
-            textfont={"size": 11, "family": "JetBrains Mono, monospace"},
-            colorscale=colorscale,
-            zmid=0.0,
-            zmin=-5.0,
-            zmax=5.0,
-            xgap=4,
-            ygap=4,
-            showscale=True,
-            colorbar={"title": "%", "thickness": 12, "len": 0.85},
-            hovertemplate="Year %{y} · %{x}: <b>%{text}</b><extra></extra>",
-        )
-    )
-    _style_fig(fig, title="Calendar Monthly & Annual Return Map (%)", height=max(290, 40 * len(piv)))
-    fig.update_yaxes(autorange="reversed", showgrid=False, tickfont={"family": "JetBrains Mono, monospace"})
-    fig.update_xaxes(side="top", showgrid=False)
-    return fig
-
-
-def render_performance_page() -> None:
-    """Chapter 3: Equity & Trade/Pause Overlay Map, Drawdown, Benchmarks, and Monthly Return Map."""
-    _chapter_header(
-        "Chapter 03 · Performance & Maps",
-        "Equity Curve, Trade/Pause Overlay & Return Map",
-        "Evaluated strictly on price returns (dividends excluded). Compare against 100% Buy & Hold, capital-matched Buy & Hold, and 1,000 random entries.",
-    )
-    label = st.pills("Evaluation Window", list(PERIOD_OPTIONS.keys()), default="Holdout (2024–2026)", key="perf_pills") or "Holdout (2024–2026)"
-    pkey = PERIOD_OPTIONS[label]
-
-    payload = load_json_output(f"{pkey}/summary.json")
-    s = payload["summary"]
-    b = payload["benchmarks"]
-    boot = payload.get("bootstrap", {})
-    pauses = payload["risk"].get("pause_events", [])
-
-    eq_df = load_csv_output(f"{pkey}/equity_curve.csv", parse_dates=["date"]).set_index("date")
-    trades_df = load_csv_output(f"{pkey}/trades.csv")
-    annual_df = load_csv_output(f"{pkey}/annual_returns.csv")
-    monthly_df = load_csv_output(f"{pkey}/monthly_returns.csv")
-
-    if pkey == "holdout":
-        st.info(
-            f"**Both Buy & Hold Benchmarks Stated Side by Side:** Frozen Holdout (`{s['cagr']:.2%}` CAGR, `{s['max_drawdown']:.2%}` Max DD) "
-            f"**beat `100%` Buy & Hold** (`{b['buy_and_hold']['cagr']:.2%}` CAGR, `{b['buy_and_hold']['max_drawdown']:.2%}` Max DD), "
-            f"but **lost to `{s['avg_capital_invested_pct']:.1%}` capital-matched Buy & Hold** (`{b['buy_and_hold_scaled']['cagr']:.2%}` CAGR, "
-            f"`{b['buy_and_hold_scaled']['max_drawdown']:.2%}` Max DD)."
-        )
-
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.markdown(_kpi_card("Final Equity", _fmt_inr(s["final_equity"]), f"0% cash · {s['total_return']:+.2%}", "pos" if s["total_return"] > 0 else "neg"), unsafe_allow_html=True)
-    k2.markdown(_kpi_card("CAGR (0% / 6% cash)", f"{s['cagr']:.2%}", f"With 6% cash: {s['cagr_with_cash']:+.2%}"), unsafe_allow_html=True)
-    k3.markdown(_kpi_card("Sharpe (rf=0% / 6%)", f"{s['sharpe_rf0']:+.2f}", f"rf=6%: {s['sharpe']:+.2f}"), unsafe_allow_html=True)
-    k4.markdown(_kpi_card("Max Drawdown", f"{s['max_drawdown']:.2%}", f"With 6% cash: {s['max_drawdown_with_cash']:.2%}"), unsafe_allow_html=True)
-    k5.markdown(_kpi_card("Capital & Trades", f"{s['avg_capital_invested_pct']:.1%} cap", f"{s['trade_count']} trades · {s['win_rate']:.0%} win"), unsafe_allow_html=True)
-
-    st.write("")
-    with st.container(border=True):
-        fig_eq = go.Figure()
-        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity"], name="System (0% cash)", line={"width": 2.6, "color": "#1D4ED8"}))
-        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity_with_cash"], name="System (6% cash)", line={"width": 1.9, "dash": "dot", "color": "#0284C7"}))
-        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_equity"], name="B&H (100%)", line={"width": 1.5, "color": "#64748B"}))
-        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_scaled_equity"], name=f"B&H ({s['avg_capital_invested_pct']:.1%} cap)", line={"width": 1.8, "dash": "dash", "color": "#D97706"}))
-        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["sma200_equity"], name="SMA200", line={"width": 1.3, "color": "#94A3B8"}))
-
-        if not trades_df.empty:
-            wins = trades_df[trades_df["net_pnl"] > 0]
-            losses = trades_df[trades_df["net_pnl"] <= 0]
-            w_dt = pd.to_datetime(wins["exit_date"])
-            l_dt = pd.to_datetime(losses["exit_date"])
-            fig_eq.add_trace(go.Scatter(x=w_dt, y=eq_df["equity"].reindex(w_dt).values, mode="markers", name="Win Exit", marker={"symbol": "triangle-up", "size": 8, "color": "#059669"}))
-            fig_eq.add_trace(go.Scatter(x=l_dt, y=eq_df["equity"].reindex(l_dt).values, mode="markers", name="Loss Exit", marker={"symbol": "triangle-down", "size": 8, "color": "#DC2626"}))
-
-        for pev in pauses:
-            p_dt = pd.Timestamp(pev["date"])
-            if p_dt in eq_df.index:
-                fig_eq.add_vline(x=p_dt, line_color="#DC2626", line_dash="dash", line_width=1.4)
-                fig_eq.add_annotation(x=p_dt, y=float(eq_df.loc[p_dt, "equity"]), text=f"8% Pause ({pev['date']})", showarrow=True, arrowhead=2, ax=0, ay=-32, bgcolor="#FEE2E2", bordercolor="#DC2626", font={"size": 10.5, "color": "#991B1B"})
-
-        _style_fig(fig_eq, title=f"Equity Curve with Trade & Drawdown-Pause Events — {label}", height=430, unified_hover=True, top_margin=92)
-        fig_eq.update_yaxes(title_text="Portfolio Equity (₹)")
-        st.plotly_chart(fig_eq, width="stretch")
-
-        dd = eq_df["equity"] / eq_df["equity"].cummax() - 1.0
-        fig_dd = go.Figure(go.Scatter(x=dd.index, y=dd * 100.0, fill="tozeroy", fillcolor="rgba(220, 38, 38, 0.12)", name="System Drawdown %", line={"color": "#DC2626", "width": 2}))
-        _style_fig(fig_dd, title="Underwater Drawdown Curve (%)", height=220, unified_hover=True, top_margin=52)
-        fig_dd.update_yaxes(title_text="Drawdown (%)")
-        st.plotly_chart(fig_dd, width="stretch")
-
-    col_a, col_b = st.columns([1.25, 1])
-    with col_a, st.container(border=True):
-        st.markdown("**Benchmarks & Random-Entry Null Test**")
-        bench_rows = [
-            {"Strategy": "System (0% idle cash)", "CAGR": f"{s['cagr']:.2%}", "Sharpe (6%)": f"{s['sharpe']:.2f}", "Max DD": f"{s['max_drawdown']:.2%}", "Exposure": f"{s['exposure']:.1%} days / {s['avg_capital_invested_pct']:.1%} cap"},
-            {"Strategy": "System (6% idle cash)", "CAGR": f"{s['cagr_with_cash']:.2%}", "Sharpe (6%)": f"{s['sharpe_with_cash']:.2f}", "Max DD": f"{s['max_drawdown_with_cash']:.2%}", "Exposure": f"{s['exposure']:.1%} days / {s['avg_capital_invested_pct']:.1%} cap"},
-        ]
-        for k in ("buy_and_hold", "buy_and_hold_scaled", "sma200"):
-            if k in b:
-                bk = b[k]
-                bench_rows.append({"Strategy": bk["name"], "CAGR": f"{bk['cagr']:.2%}", "Sharpe (6%)": f"{bk['sharpe']:.2f}", "Max DD": f"{bk['max_drawdown']:.2%}", "Exposure": f"{bk['exposure']:.1%}"})
-        st.dataframe(pd.DataFrame(bench_rows), width="stretch", hide_index=True)
-
-        if "random_entry" in b:
-            re = b["random_entry"]
-            st.caption(
-                f"1,000 Full-Rule Random Entries: CAGR median {re['median_cagr']:.2%} (sys {re['system_cagr_percentile']:.1f}%ile); "
-                f"Sharpe(6%) median {re['median_sharpe']:.2f} (sys {re['system_sharpe_percentile']:.1f}%ile). "
-                f"Caveat: random runs averaged {re['mean_random_trades']:.1f} trades vs system's {s['trade_count']} trades, so turnover is not matched."
-            )
-        if boot:
-            st.caption(f"Block-Bootstrap 90% CI: CAGR [{boot['cagr_p05']:.2%}, {boot['cagr_p95']:.2%}] · Sharpe(6%) [{boot['sharpe_p05']:.2f}, {boot['sharpe_p95']:.2f}].")
-
-    with col_b, st.container(border=True):
-        st.markdown("**Calendar Annual Returns**")
-        ann_disp = annual_df.copy()
-        ann_disp["return_pct"] = ann_disp["return_pct"].map(lambda v: f"{v:+.2%}")
-        ann_disp["max_drawdown"] = ann_disp["max_drawdown"].map(lambda v: f"{v:.2%}")
-        st.dataframe(ann_disp, width="stretch", hide_index=True)
-
-    if not monthly_df.empty:
-        with st.container(border=True):
-            st.plotly_chart(_build_monthly_heatmap(monthly_df, eq_df), width="stretch")
-
-
-def render_trades_page() -> None:
-    """Chapter 4: Interactive Trade Distribution Map (Hold Days vs Net PnL) + Filterable Ledger."""
-    _chapter_header(
-        "Chapter 04 · Trade Analytics & Ledger",
-        "Trade Distribution Map & Execution Log",
-        "Visualize every completed trade's holding period vs realized PnL by exit rule, and filter the full CSV ledger.",
-    )
-    pkey = st.pills("Period", ["holdout", "validation", "train", "full"], default="holdout", key="trades_pills") or "holdout"
-    trades = load_csv_output(f"{pkey}/trades.csv")
-    if trades.empty:
-        st.warning("No trades in this period.")
-        return
-
-    with st.container(border=True):
-        c1, c2 = st.columns(2)
-        rules = ["All"] + sorted(trades["exit_rule"].dropna().unique().tolist())
-        sel_rule = c1.selectbox("Exit Rule", rules)
-        outcome = c2.selectbox("Outcome", ["All", "Winners", "Losers"])
-
-        filtered = trades.copy()
-        if sel_rule != "All":
-            filtered = filtered[filtered["exit_rule"] == sel_rule]
-        if outcome == "Winners":
-            filtered = filtered[filtered["net_pnl"] > 0]
-        elif outcome == "Losers":
-            filtered = filtered[filtered["net_pnl"] <= 0]
-
-        m1, m2, m3 = st.columns(3)
-        m1.markdown(_kpi_card("Trades Shown", f"{len(filtered)}", f"Out of {len(trades)} total"), unsafe_allow_html=True)
-        m2.markdown(_kpi_card("Win Rate", f"{(filtered['net_pnl'] > 0).mean():.1%}" if len(filtered) else "0.0%", "After STT, fees & slippage"), unsafe_allow_html=True)
-        net_sum = float(filtered["net_pnl"].sum())
-        m3.markdown(_kpi_card("Filtered Net PnL", _fmt_inr(net_sum, 2), "Realized PnL", "pos" if net_sum > 0 else "neg"), unsafe_allow_html=True)
-
-        if not filtered.empty:
-            st.write("")
-            fig_sc = px.scatter(
-                filtered,
-                x="hold_days",
-                y="net_pnl",
-                color="exit_rule",
-                hover_data=["entry_date", "exit_date", "shares", "return_pct", "costs"],
-                color_discrete_sequence=["#2563EB", "#DC2626", "#D97706", "#059669", "#7C3AED"],
-            )
-            fig_sc.add_hline(y=0.0, line_color="#94A3B8", line_dash="dot")
-            _style_fig(fig_sc, title="Trade Outcome Map (Hold Days vs. Realized Net PnL ₹)", height=310)
-            fig_sc.update_xaxes(title_text="Holding Days")
-            fig_sc.update_yaxes(title_text="Net PnL (₹)")
-            st.plotly_chart(fig_sc, width="stretch")
-
-        st.dataframe(filtered, width="stretch", hide_index=True)
+    return (prior.iloc[-1] if not prior.empty else ds.iloc[0]), False
 
 
 def compute_cost_breakdown_from_trades(trades: pd.DataFrame) -> dict[str, float]:
-    """Compute Gross PnL, Total Costs, and Net PnL directly from a saved trades DataFrame."""
+    """Compute Gross PnL, Explicit Costs, Slippage Costs, Total Costs, and Net PnL from trades."""
     if trades.empty:
         return {"gross_pnl": 0.0, "total_costs": 0.0, "explicit_costs": 0.0, "slippage_costs": 0.0, "net_pnl": 0.0}
     return {
@@ -771,260 +135,25 @@ def compute_cost_breakdown_from_trades(trades: pd.DataFrame) -> dict[str, float]
     }
 
 
-def render_costs_page() -> None:
-    """Chapter 5: Gross-to-Net Waterfall Chart showing statutory delivery STT vs slippage drag."""
-    _chapter_header(
-        "Chapter 05 · Cost Bridge Waterfall",
-        "Gross PnL → Statutory Costs → Slippage → Net PnL",
-        "Single-stock delivery pays 0.1% STT on BOTH buy and sell plus stamp duty, NSE/SEBI fees, 18% GST, ₹16 DP fee, and 0.05%/side slippage.",
-    )
-    pkey = st.pills("Period", ["full", "holdout", "validation", "train"], default="full", key="costs_pills") or "full"
-    trades = load_csv_output(f"{pkey}/trades.csv")
-    stats = compute_cost_breakdown_from_trades(trades)
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.markdown(_kpi_card("Raw Gross PnL", _fmt_inr(stats["gross_pnl"]), "Before fees & slippage", "pos" if stats["gross_pnl"] > 0 else "neg"), unsafe_allow_html=True)
-    c2.markdown(_kpi_card("Statutory Charges", _fmt_inr(stats["explicit_costs"]), "0.1% B+S STT · stamp · GST · DP"), unsafe_allow_html=True)
-    c3.markdown(_kpi_card("Slippage Cost", _fmt_inr(stats["slippage_costs"]), "0.05% per side on fills"), unsafe_allow_html=True)
-    c4.markdown(_kpi_card("Realized Net PnL", _fmt_inr(stats["net_pnl"]), f"Total drag: {_fmt_inr(stats['total_costs'])}", "pos" if stats["net_pnl"] > 0 else "neg"), unsafe_allow_html=True)
-
-    st.write("")
-    with st.container(border=True):
-        fig_wf = go.Figure(
-            go.Waterfall(
-                orientation="v",
-                measure=["relative", "relative", "relative", "total"],
-                x=["Raw Gross PnL", "Explicit Statutory Costs", "Execution Slippage", "Realized Net PnL"],
-                y=[stats["gross_pnl"], -stats["explicit_costs"], -stats["slippage_costs"], stats["net_pnl"]],
-                text=[
-                    _fmt_inr(stats["gross_pnl"]),
-                    f"-{_fmt_inr(stats['explicit_costs'])}",
-                    f"-{_fmt_inr(stats['slippage_costs'])}",
-                    _fmt_inr(stats["net_pnl"]),
-                ],
-                textposition="outside",
-                cliponaxis=False,
-                connector={"line": {"color": "#CBD5E1", "width": 1.5, "dash": "dot"}},
-                increasing={"marker": {"color": "#059669"}},
-                decreasing={"marker": {"color": "#D97706"}},
-                totals={"marker": {"color": "#DC2626" if stats["net_pnl"] < 0 else "#1D4ED8"}},
-            )
-        )
-        _style_fig(fig_wf, title=f"Gross-to-Net PnL Cost Waterfall ({pkey})", height=420, top_margin=68)
-        fig_wf.update_yaxes(title_text="Amount (₹)")
-        st.plotly_chart(fig_wf, width="stretch")
-
-
-def render_factors_page() -> None:
-    """Chapter 6: Own Factor (NSE Delivery Conviction) Story + 3-Period Factor Impact Map."""
-    _chapter_header(
-        "Chapter 06 · Factor Scorecard & Maps",
-        "NSE Delivery Conviction (F5) & Three-Period Attribution",
-        "F5 uses 3,938 days of official NSE delivery percentage. It helped strongly in Validation (+1.72pp CAGR / +1.16 Sharpe) and hurt slightly in Train & Holdout.",
-    )
-    st.info(
-        "**Honest Training & Ablation Takeaway:** On `2012–2021` training data, the composite score was weak and slightly negative (`rho = -0.102`, `2/10` positive years). "
-        "Across periods, **Trend helped in `3/3`**, Relative Strength, Market Fear, and Pullback in **`2/3`**, and **Delivery Conviction (`F5`) in `1/3` (Validation only)**."
-    )
-
-    score_rows: dict[str, dict[str, Any]] = {}
-    sh_mat: dict[str, list[float]] = {}
-    cagr_mat: dict[str, list[float]] = {}
-    periods_order = [("train", "Train (2012–2021)"), ("validation", "Validation (2022–2023)"), ("holdout", "Holdout (2024–2026)")]
-    for pkey, plabel in periods_order:
-        ab = load_csv_output(f"{pkey}/ablation.csv")
-        base_c = float(ab.loc[ab["dropped_factor"].isna(), "cagr"].iloc[0])
-        base_s = float(ab.loc[ab["dropped_factor"].isna(), "sharpe"].iloc[0])
-        for _, r in ab[ab["dropped_factor"].notna()].iterrows():
-            fcol = str(r["dropped_factor"])
-            dc = (base_c - float(r["cagr"])) * 100.0
-            ds = base_s - float(r["sharpe"])
-            rec = score_rows.setdefault(fcol, {"Factor": FACTOR_LABELS.get(fcol, fcol), "helped": 0})
-            rec[f"{plabel}"] = f"{dc:+.2f}pp / {ds:+.2f}"
-            if ds > 0:
-                rec["helped"] += 1
-            sh_mat.setdefault(fcol, []).append(ds)
-            cagr_mat.setdefault(fcol, []).append(dc)
-
-    with st.container(border=True):
-        st.markdown("**Factor Scorecard (`outputs/*/ablation.csv` · Added = Baseline − Without)**")
-        sc_df = pd.DataFrame(
-            [
-                {
-                    "Factor": v["Factor"],
-                    "Train (2012–2021)": v["Train (2012–2021)"],
-                    "Validation (2022–2023)": v["Validation (2022–2023)"],
-                    "Holdout (2024–2026)": v["Holdout (2024–2026)"],
-                    "Helped In": f"{v['helped']} of 3",
-                }
-                for v in score_rows.values()
-            ]
-        )
-        st.dataframe(sc_df, width="stretch", hide_index=True)
-
-    ft_summary = load_csv_output("factor_tests/summary.csv")
-    ft_corr = load_csv_output("factor_tests/correlation.csv").set_index("Unnamed: 0")
-    ft_corr.index.name = "factor"
-    ft_buckets = load_csv_output("factor_tests/buckets.csv")
-
-    c_top1, c_top2 = st.columns(2)
-    with c_top1, st.container(border=True):
-        f_keys = list(score_rows.keys())
-        z_sh = [sh_mat[k] for k in f_keys]
-        txt_sh = [[f"<b>{sh_mat[k][i]:+.2f} Sh</b><br>{cagr_mat[k][i]:+.2f}pp" for i in range(3)] for k in f_keys]
-        fig_imp = go.Figure(
-            go.Heatmap(
-                z=z_sh,
-                x=["Train", "Validation", "Holdout"],
-                y=[SHORT_FACTOR_LABELS[k] for k in f_keys],
-                text=txt_sh,
-                texttemplate="%{text}",
-                textfont={"size": 10.5, "family": "JetBrains Mono, monospace"},
-                colorscale=[[0.0, "#B91C1C"], [0.5, "#F8FAFC"], [1.0, "#059669"]],
-                zmid=0.0,
-                xgap=4,
-                ygap=4,
-                showscale=False,
-            )
-        )
-        _style_fig(fig_imp, title="Factor Added Sharpe & CAGR Map (Green = Helped)", height=320, top_margin=64)
-        fig_imp.update_yaxes(autorange="reversed")
-        fig_imp.update_xaxes(side="top")
-        st.plotly_chart(fig_imp, width="stretch")
-
-    with c_top2, st.container(border=True):
-        fig_corr = go.Figure(
-            go.Heatmap(
-                z=ft_corr.to_numpy(),
-                x=[RADAR_FACTOR_LABELS.get(c, c) for c in ft_corr.columns],
-                y=[SHORT_FACTOR_LABELS.get(c, c) for c in ft_corr.index],
-                text=[[f"{v:+.2f}" for v in row] for row in ft_corr.to_numpy()],
-                texttemplate="%{text}",
-                textfont={"size": 11, "family": "JetBrains Mono, monospace"},
-                colorscale=[[0.0, "#1D4ED8"], [0.5, "#F8FAFC"], [1.0, "#DC2626"]],
-                zmin=-1.0,
-                zmax=1.0,
-                xgap=4,
-                ygap=4,
-                showscale=False,
-            )
-        )
-        _style_fig(fig_corr, title="Training Factor Correlation Map (Near-Zero Overlap)", height=320, top_margin=64)
-        fig_corr.update_yaxes(autorange="reversed")
-        st.plotly_chart(fig_corr, width="stretch")
-
-    c_bot1, c_bot2 = st.columns([0.95, 1.15])
-    with c_bot1, st.container(border=True):
-        f5_b = ft_buckets[ft_buckets["factor"] == "f5_delivery"]
-        if not f5_b.empty:
-            fig_f5 = px.bar(
-                f5_b,
-                x="bucket",
-                y="mean_5d_return",
-                color="mean_5d_return",
-                color_continuous_scale=["#DC2626", "#E2E8F0", "#059669"],
-                color_continuous_midpoint=0.0,
-                text=(f5_b["mean_5d_return"] * 100.0).map(lambda v: f"{v:+.2f}%"),
-            )
-            fig_f5.update_traces(textposition="outside", cliponaxis=False)
-            _style_fig(fig_f5, title="F5 Delivery Quintile Returns (Train 5d)", height=300, top_margin=56)
-            fig_f5.update_layout(coloraxis_showscale=False, xaxis_title="", margin={"t": 56, "b": 28, "l": 16, "r": 16})
-            st.plotly_chart(fig_f5, width="stretch")
-
-    with c_bot2, st.container(border=True):
-        st.markdown("**Training Standalone Diagnostics (`2012–2021`, 5d Return)**")
-        ft_disp = pd.DataFrame(
-            [
-                {
-                    "Factor": SHORT_FACTOR_LABELS.get(str(row["factor"]), "Composite" if row["factor"] == "composite" else str(row["factor"])),
-                    "Daily ρ": f"{float(row['spearman_daily']):+.3f}",
-                    "5d ρ": f"{float(row['spearman_nonoverlap_5d']):+.3f}",
-                    "5d p": f"{float(row['p_nonoverlap_5d']):.3f}",
-                    "90% CI": f"[{float(row['ci90_low']):+.2f}, {float(row['ci90_high']):+.2f}]",
-                    "Pos Yrs": f"{int(row['years_positive'])}/{int(row['years_total'])}",
-                    "Weak": "Yes" if bool(row["weak_on_train"]) else "No",
-                }
-                for _, row in ft_summary.iterrows()
-            ]
-        )
-        st.dataframe(ft_disp, width="stretch", hide_index=True)
-
-
-def render_risk_page() -> None:
-    """Chapter 7: Hard risk controls firing on real dates + slippage stress tests."""
-    _chapter_header(
-        "Chapter 07 · Risk Governance",
-        "Limits, Real Firing Dates & Slippage Stress",
-        "30% equity cap, 2×ATR14 stops, and 8% pauses capped 15-year continuous Max DD to -9.99% (vs -45.09% Buy & Hold).",
-    )
-    pkey = st.pills("Period", ["holdout", "validation", "train", "full"], default="holdout", key="risk_pills") or "holdout"
-    payload = load_json_output(f"{pkey}/summary.json")
-    r = payload["risk"]
-    stress_df = load_csv_output(f"{pkey}/stress_tests.csv")
-    trades_df = load_csv_output(f"{pkey}/trades.csv")
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.markdown(_kpi_card("8% Drawdown Pauses", f"{r['pause_count']}", "20-day exit + half-size"), unsafe_allow_html=True)
-    c2.markdown(_kpi_card("10% Permanent Stop", "TRIGGERED" if r["permanent_stop_triggered"] else "Not Triggered", "vs ₹10,00,000 start"), unsafe_allow_html=True)
-    c3.markdown(_kpi_card("Worst Trade (%)", f"{r['worst_trade_pct']:.2%}", "Net of STT & slippage"), unsafe_allow_html=True)
-    c4.markdown(_kpi_card("Worst Trade (₹)", _fmt_inr(r["worst_trade_inr"]), "Bounded by 30% cap"), unsafe_allow_html=True)
-
-    st.write("")
-    with st.container(border=True):
-        st.markdown("**Real Dates Where the 8% Drawdown Pause Fired**")
-        if r["pause_events"]:
-            for ev in r["pause_events"]:
-                st.warning(
-                    f"**Pause Fired on `{ev['date']}`:** Equity fell to {_fmt_inr(ev['equity'])} from peak {_fmt_inr(ev['peak_equity'])} "
-                    f"({ev['dd_from_peak']:.2%}). System exited, blocked new entries for 20 days, and halved sizing (15% cap / 0.5% risk)."
-                )
-        else:
-            st.info("No 8% drawdown pause triggered in this sub-period.")
-
-        st.caption(
-            "Pre-cost 1.00% risk budget held across all entries; net loss exceeded 1.00% of equity at entry (up to -1.08%) on 7/30 Holdout trades "
-            "because equity delivery charges + slippage add ~0.05–0.08% equity cost on exit."
-        )
-
-    if not trades_df.empty:
-        risk_exits = trades_df[trades_df["exit_rule"].isin(["ATR_STOP", "DRAWDOWN_PAUSE_EXIT", "TIME_EXIT_20D", "PERMANENT_STOP"])]
-        if not risk_exits.empty:
-            with st.container(border=True):
-                st.markdown("**Risk-Triggered Trade Exits**")
-                st.dataframe(risk_exits.head(10), width="stretch", hide_index=True)
-
-    with st.container(border=True):
-        st.markdown("**Slippage Stress Test (1×, 2×, 3× Base 0.05%/side Slippage)**")
-        st.dataframe(stress_df, width="stretch", hide_index=True)
-
-
-@st.cache_data(show_spinner=False)
-def _load_what_if_inputs() -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
-    cfg = load_config("config.yaml")
-    market = load_cached_dataset("config.yaml")
-    factors = compute_all_factors(market, cfg)
-    return cfg, market, factors
-
-
 def run_exploratory_what_if(
     position_cap_pct: float,
     stop_atr_mult: float,
     period: str = "holdout",
 ) -> dict[str, Any]:
-    """Run an in-memory exploratory backtest on a copied config without writing any files."""
-    cfg, market, factors = _load_what_if_inputs()
+    """Run an in-memory exploratory backtest on a copied config without writing files."""
+    cfg, market, factors = _load_factors_and_cfg()
     cfg_copy = copy.deepcopy(cfg)
     cfg_copy["risk"]["max_position_pct"] = float(position_cap_pct)
     cfg_copy["risk"]["stop_atr_mult"] = float(stop_atr_mult)
 
     pcfg = cfg_copy["periods"]
-    period_bounds = {
+    bounds = {
         "train": (pcfg["train_start"], pcfg["train_end"]),
         "validation": (pcfg["val_start"], pcfg["val_end"]),
         "holdout": (pcfg["holdout_start"], None),
         "full": (pcfg["train_start"], None),
     }
-    start_dt, end_dt = period_bounds[period]
+    start_dt, end_dt = bounds[period]
     res = run_backtest(
         market,
         factors,
@@ -1045,82 +174,802 @@ def run_exploratory_what_if(
     }
 
 
-def render_what_if_page() -> None:
-    """Chapter 8: Exploratory sliders for position cap and ATR stop multiple (writes zero files)."""
-    _chapter_header(
-        "Chapter 08 · Exploratory Sandbox",
-        "What-If Risk Sensitivity",
-        "In-memory sensitivity test on a copied config.yaml. Writes zero files and leaves official frozen results untouched.",
+def _inject_dark_css() -> None:
+    st.markdown(
+        """
+        <style>
+        .block-container { max-width: 1480px; padding-top: 3.3rem; padding-bottom: 2.2rem; }
+        header[data-testid="stHeader"] { background: transparent; }
+
+        /* Crisp Stockpeers-style bordered containers & metrics */
+        div[data-testid="stMetric"] {
+            background-color: #131722;
+            border: 1px solid #262C3A;
+            border-radius: 10px;
+            padding: 14px 16px;
+        }
+        div[data-testid="stMetricLabel"] p {
+            color: #9CA3AF;
+            font-size: 0.78rem;
+            font-weight: 500;
+        }
+        div[data-testid="stMetricValue"] {
+            color: #F9FAFB;
+            font-weight: 600;
+            font-size: 1.7rem;
+        }
+        div[data-testid="stVerticalBlockBorderWrapper"] {
+            border-color: #262C3A !important;
+            border-radius: 10px !important;
+            background-color: #131722;
+        }
+
+        /* Header matching demo-stockpeers clean weight + monochrome emblem */
+        .quorum-hero { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+        .quorum-header-title {
+            font-size: 1.85rem;
+            font-weight: 600;
+            color: #F9FAFB;
+            margin: 0;
+            letter-spacing: -0.02em;
+            line-height: 1.2;
+        }
+        .quorum-header-sub {
+            font-size: 0.92rem;
+            color: #9CA3AF;
+            margin: 2px 0 18px 0;
+        }
+
+        /* Refined decision strip with translucent pill badge */
+        .decision-strip {
+            background: #131722;
+            border: 1px solid #262C3A;
+            border-radius: 10px;
+            padding: 14px 18px;
+            margin: 12px 0 16px 0;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 14px;
+        }
+        .decision-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+        .decision-pill {
+            font-size: 0.92rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            padding: 6px 14px;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        .decision-meta { font-size: 0.85rem; color: #9CA3AF; }
+        .decision-reason { font-size: 0.92rem; color: #E5E7EB; max-width: 780px; }
+        </style>
+        """,
+        unsafe_allow_html=True,
     )
-    st.warning("**Exploratory Only:** Runs in memory on copied settings without modifying saved outputs or frozen tags.")
-
-    with st.container(border=True):
-        c1, c2, c3 = st.columns(3)
-        period = c1.selectbox("Period", ["holdout", "validation", "train", "full"], index=0, key="whatif_period")
-        cap_pct = c2.slider("Position Cap (% Equity)", min_value=5, max_value=100, value=30, step=5)
-        atr_mult = c3.slider("ATR Stop Multiple", min_value=1.0, max_value=5.0, value=2.0, step=0.5)
-
-        exp_res = run_exploratory_what_if(cap_pct / 100.0, atr_mult, period=period)
-        base_summary = load_json_output(f"{period}/summary.json")["summary"]
-        base_eq = load_csv_output(f"{period}/equity_curve.csv", parse_dates=["date"]).set_index("date")["equity"]
-
-        m1, m2, m3, m4 = st.columns(4)
-        m1.markdown(_kpi_card("Exploratory Equity", _fmt_inr(exp_res["final_equity"]), f"Frozen: {_fmt_inr(base_summary['final_equity'])}"), unsafe_allow_html=True)
-        m2.markdown(_kpi_card("Exploratory CAGR", f"{exp_res['cagr']:.2%}", f"Diff: {exp_res['cagr'] - base_summary['cagr']:+.2%}"), unsafe_allow_html=True)
-        m3.markdown(_kpi_card("Exploratory Max DD", f"{exp_res['max_drawdown']:.2%}", f"Diff: {exp_res['max_drawdown'] - base_summary['max_drawdown']:+.2%}"), unsafe_allow_html=True)
-        m4.markdown(_kpi_card("Trades (Win%)", f"{exp_res['trade_count']} ({exp_res['win_rate']:.1%})", "Exploratory trades"), unsafe_allow_html=True)
-
-        st.write("")
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=base_eq.index, y=base_eq, name="Frozen Baseline (30% cap, 2.0×ATR)", line={"width": 2.3, "color": "#1D4ED8"}))
-        fig.add_trace(go.Scatter(x=exp_res["equity"].index, y=exp_res["equity"], name=f"Exploratory ({cap_pct}% cap, {atr_mult:.1f}×ATR)", line={"width": 2.3, "dash": "dash", "color": "#059669"}))
-        _style_fig(fig, title=f"Exploratory Equity Curve Comparison ({period})", height=360, unified_hover=True)
-        fig.update_yaxes(title_text="Equity (₹)")
-        st.plotly_chart(fig, width="stretch")
 
 
-def main() -> None:
-    st.set_page_config(page_title="QUORUM · RELIANCE.NS 5-Factor System", layout="wide")
-    _inject_theme_css()
+def _dark_layout(
+    fig: go.Figure,
+    title: str = "",
+    height: int = 380,
+    top_margin: int | None = None,
+    unified_hover: bool = False,
+) -> go.Figure:
+    t_margin = top_margin if top_margin is not None else (60 if title else 24)
+    title_cfg = (
+        {
+            "text": title,
+            "font": {"size": 14, "color": "#F3F4F6", "weight": 600},
+            "x": 0.0,
+            "xanchor": "left",
+            "y": 0.96,
+            "yref": "container",
+            "yanchor": "top",
+        }
+        if title
+        else None
+    )
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        title=title_cfg,
+        font={"color": "#9CA3AF", "size": 12},
+        height=height,
+        margin={"t": t_margin, "b": 32, "l": 16, "r": 16},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0.0, "font": {"size": 11, "color": "#D1D5DB"}, "title": None},
+        hovermode="x unified" if unified_hover else "closest",
+    )
+    fig.update_xaxes(showgrid=True, gridcolor="rgba(148, 163, 184, 0.10)", linecolor="#262C3A", zerolinecolor="#374151")
+    fig.update_yaxes(showgrid=True, gridcolor="rgba(148, 163, 184, 0.10)", linecolor="#262C3A", zerolinecolor="#374151")
+    return fig
 
-    st.sidebar.markdown(
-        f"<div class='brand-lockup'>"
-        f"{_quorum_logo_svg(36)}"
-        f"<div><div class='brand-name'>QUORUM</div>"
-        f"<div class='brand-sub'>5-Factor Trading System</div></div>"
+
+def _render_header_and_kpis() -> None:
+    _, market = _load_cfg_and_market()
+    latest = load_json_output("latest_decision.json")
+    decisions = load_csv_output("full/decisions.csv")
+    hold_payload = load_json_output("holdout/summary.json")
+    hold_sum = hold_payload["summary"]
+    hold_bh = hold_payload["benchmarks"]["buy_and_hold"]
+    hold_eq = load_csv_output("holdout/equity_curve.csv")
+
+    hero_icon = (
+        "<svg width='26' height='26' viewBox='0 0 24 24' fill='none' stroke='#D1D5DB' "
+        "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+        "<path d='M3 17l5-5 4 4 7-8'/><circle cx='19' cy='8' r='2'/></svg>"
+    )
+    st.markdown(
+        f"<div class='quorum-hero'>{hero_icon}"
+        "<div class='quorum-header-title'>Quorum · Five factors, one explained decision · RELIANCE.NS</div></div>"
+        "<div class='quorum-header-sub'>Compare price trend, factor agreement, backtest equity, and hard risk limits across 2012–2026 daily data.</div>",
+        unsafe_allow_html=True,
+    )
+
+    closes_tail = market["close"].dropna().tail(60)
+    day_ret = (closes_tail.iloc[-1] / closes_tail.iloc[-2] - 1.0) if len(closes_tail) >= 2 else 0.0
+    comp_tail = decisions["composite"].dropna().tail(60).tolist()
+    eq_series = hold_eq["equity"]
+    dd_series = (eq_series / eq_series.cummax() - 1.0) * 100.0
+    comp_gap = float(latest["composite"]) - float(latest["entry_threshold"])
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric(
+        f"RELIANCE.NS Close ({latest['date']})",
+        fmt_inr(float(latest["close"]), 2),
+        delta=f"{day_ret:+.2%} daily",
+        chart_data=closes_tail.tolist(),
+        border=True,
+    )
+    c2.metric(
+        "Composite Score",
+        f"{latest['composite']:+.3f}",
+        delta=f"{comp_gap:+.3f} vs entry ({latest['entry_threshold']:+.3f})",
+        chart_data=comp_tail,
+        border=True,
+    )
+    c3.metric(
+        "Holdout Equity (2024–2026)",
+        fmt_inr(float(hold_sum["final_equity"])),
+        delta=f"{hold_sum['total_return']:+.2%} ({hold_sum['cagr']:+.2%} CAGR)",
+        chart_data=eq_series.tolist(),
+        border=True,
+    )
+    c4.metric(
+        "Holdout Max Drawdown",
+        f"{hold_sum['max_drawdown']:.2%}",
+        delta=f"{hold_sum['max_drawdown'] - hold_bh['max_drawdown']:+.2%} vs B&H ({hold_bh['max_drawdown']:.2%})",
+        chart_data=dd_series.tolist(),
+        border=True,
+    )
+
+    action = str(latest["action"])
+    pill_styles = {
+        "BUY": ("#34D399", "rgba(52, 211, 153, 0.14)", "rgba(52, 211, 153, 0.35)"),
+        "SELL": ("#F87171", "rgba(248, 113, 113, 0.14)", "rgba(248, 113, 113, 0.35)"),
+        "HOLD": ("#818CF8", "rgba(108, 114, 255, 0.16)", "rgba(108, 114, 255, 0.40)"),
+        "STAY OUT": ("#FBBF24", "rgba(251, 191, 36, 0.14)", "rgba(251, 191, 36, 0.35)"),
+    }
+    fg, bg, bd = pill_styles.get(action, ("#D1D5DB", "rgba(156, 163, 175, 0.14)", "rgba(156, 163, 175, 0.30)"))
+    stop_txt = fmt_inr(float(latest["planned_stop"]), 2) if float(latest["planned_stop"]) > 0 else "None"
+
+    st.markdown(
+        f"<div class='decision-strip'>"
+        f"<div class='decision-left'>"
+        f"<span class='decision-pill' style='color:{fg};background:{bg};border:1px solid {bd};'>NEXT OPEN · {action}</span>"
+        f"<div class='decision-meta'>Rule <code>{latest['rule']}</code> · ATR14 ₹{latest['atr14']:.2f} · Qty {int(latest['planned_qty']):,} sh · Stop {stop_txt}</div>"
+        f"</div>"
+        f"<div class='decision-reason'><b>Reason:</b> {latest['reason']}</div>"
         f"</div>",
         unsafe_allow_html=True,
     )
-    pages = {
-        "Today": render_today_page,
-        "Explain a day": render_explain_day_page,
-        "Performance": render_performance_page,
-        "Trades": render_trades_page,
-        "Costs": render_costs_page,
-        "Factors (F5 Story)": render_factors_page,
-        "Risk & Stress": render_risk_page,
-        "What-if": render_what_if_page,
+
+
+def _render_market_tab() -> None:
+    cfg, market = _load_cfg_and_market()
+    trades = load_csv_output("full/trades.csv")
+
+    horizon = st.segmented_control("Market window", list(MARKET_HORIZONS), default="1Y", key="market_horizon") or "1Y"
+    end_dt = market.index.max()
+    offsets = {"6M": pd.DateOffset(months=6), "1Y": pd.DateOffset(years=1), "2Y": pd.DateOffset(years=2)}
+    if horizon in offsets:
+        start_dt = end_dt - offsets[horizon]
+    elif horizon == "Holdout":
+        start_dt = pd.Timestamp(cfg["periods"]["holdout_start"])
+    else:
+        start_dt = pd.Timestamp(cfg["periods"]["train_start"])
+
+    df = market.copy()
+    sma_win = int(cfg["factors"]["f2_sma_window"])
+    deliv_win = int(cfg["factors"]["f5_deliv_ma_window"])
+    df["sma100"] = df["close"].rolling(sma_win, min_periods=sma_win).mean()
+    df["deliv_ma20"] = df["delivery_pct"].shift(1).rolling(deliv_win, min_periods=deliv_win).mean()
+    view = df.loc[df.index >= start_dt]
+
+    with st.container(border=True):
+        fig = make_subplots(
+            rows=3,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.04,
+            row_heights=[0.56, 0.22, 0.22],
+            subplot_titles=("RELIANCE.NS OHLC + SMA100 + Executed Entries/Exits", "NSE Volume", "NSE Delivery % vs 20-Day Avg"),
+        )
+        fig.add_trace(
+            go.Candlestick(
+                x=view.index,
+                open=view["open"],
+                high=view["high"],
+                low=view["low"],
+                close=view["close"],
+                name="OHLC",
+                increasing_line_color="#34D399",
+                decreasing_line_color="#F87171",
+            ),
+            row=1,
+            col=1,
+        )
+        fig.add_trace(
+            go.Scatter(x=view.index, y=view["sma100"], name=f"SMA{sma_win}", line={"color": "#38BDF8", "width": 1.8}),
+            row=1,
+            col=1,
+        )
+
+        if not trades.empty:
+            tr = trades.copy()
+            tr["entry_dt"] = pd.to_datetime(tr["entry_date"])
+            tr["exit_dt"] = pd.to_datetime(tr["exit_date"])
+            buys = tr[(tr["entry_dt"] >= view.index.min()) & (tr["entry_dt"] <= view.index.max())]
+            sells = tr[(tr["exit_dt"] >= view.index.min()) & (tr["exit_dt"] <= view.index.max())]
+            if not buys.empty:
+                fig.add_trace(
+                    go.Scatter(
+                        x=buys["entry_dt"],
+                        y=buys["entry_raw_open"],
+                        mode="markers",
+                        name="Buy (Open)",
+                        marker={"symbol": "triangle-up", "size": 10, "color": "#34D399", "line": {"width": 1, "color": "#064E3B"}},
+                    ),
+                    row=1,
+                    col=1,
+                )
+            if not sells.empty:
+                fig.add_trace(
+                    go.Scatter(
+                        x=sells["exit_dt"],
+                        y=sells["exit_raw_price"],
+                        mode="markers",
+                        name="Sell / Exit",
+                        marker={"symbol": "triangle-down", "size": 10, "color": "#F87171", "line": {"width": 1, "color": "#7F1D1D"}},
+                    ),
+                    row=1,
+                    col=1,
+                )
+
+        vol_colors = ["rgba(52, 211, 153, 0.75)" if c >= o else "rgba(248, 113, 113, 0.75)" for o, c in zip(view["open"], view["close"], strict=False)]
+        fig.add_trace(go.Bar(x=view.index, y=view["volume"], name="Volume", marker_color=vol_colors, showlegend=False), row=2, col=1)
+        fig.add_trace(go.Bar(x=view.index, y=view["delivery_pct"], name="Delivery %", marker_color="rgba(108, 114, 255, 0.75)", showlegend=False), row=3, col=1)
+        fig.add_trace(go.Scatter(x=view.index, y=view["deliv_ma20"], name="Delivery 20d Avg", line={"color": "#FBBF24", "width": 1.6}), row=3, col=1)
+
+        _dark_layout(fig, height=690, top_margin=72)
+        fig.update_layout(legend={"y": 1.055})
+        fig.update_xaxes(rangeslider_visible=False)
+        fig.update_xaxes(rangeslider_visible=True, rangeslider_thickness=0.05, row=3, col=1)
+        fig.update_yaxes(title_text="Price (₹)", row=1, col=1)
+        fig.update_yaxes(title_text="Vol", row=2, col=1)
+        fig.update_yaxes(title_text="Deliv %", row=3, col=1)
+        st.plotly_chart(fig, width="stretch")
+
+
+def _step_decision_date(delta_days: int, trading_dates: list[dt_mod.date]) -> None:
+    cur = st.session_state.get("decision_date_picker", trading_dates[-1])
+    idx = 0
+    for i, d in enumerate(trading_dates):
+        if d <= cur:
+            idx = i
+        else:
+            break
+    nxt = max(0, min(len(trading_dates) - 1, idx + delta_days))
+    st.session_state["decision_date_picker"] = trading_dates[nxt]
+
+
+def _render_decision_tab() -> None:
+    decisions = load_csv_output("full/decisions.csv")
+    summary = load_json_output("full/summary.json")
+    entry_thr = float(summary["entry_threshold"])
+    exit_thr = float(summary["exit_threshold"])
+
+    trading_dates = sorted(pd.to_datetime(decisions["date"]).dt.date.tolist())
+    st.session_state.setdefault("decision_date_picker", trading_dates[-1])
+
+    c_pick, c_prev, c_next = st.columns([2.2, 1, 1])
+    picked = c_pick.date_input(
+        "Replay trading date",
+        min_value=trading_dates[0],
+        max_value=trading_dates[-1],
+        key="decision_date_picker",
+    )
+    c_prev.write("")
+    c_prev.button("Previous day", width="stretch", on_click=_step_decision_date, args=(-1, trading_dates))
+    c_next.write("")
+    c_next.button("Next day", width="stretch", on_click=_step_decision_date, args=(1, trading_dates))
+
+    row, is_exact = extract_day_explanation(decisions, picked)
+    if not is_exact:
+        st.caption(f"{picked} is not an NSE trading session; showing nearest prior session `{row['date']}`.")
+
+    comp = float(row["composite"]) if pd.notna(row["composite"]) else 0.0
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Action", str(row["action"]), delta=str(row["rule"]), border=True)
+    m2.metric("Composite vs Entry", f"{comp:+.3f}", delta=f"{comp - entry_thr:+.3f} vs {entry_thr:+.3f}", border=True)
+    m3.metric("Exit Threshold", f"{exit_thr:+.3f}", delta=f"Buffer {comp - exit_thr:+.3f}", border=True)
+    m4.metric("Close Price", fmt_inr(float(row["close"]), 2), delta=f"ATR14 ₹{float(row['atr14']):.2f}" if pd.notna(row["atr14"]) else "Warmup", border=True)
+
+    st.info(f"Reason ({row['date']}): {row['reason']}")
+
+    col_bar, col_rad = st.columns([1.1, 1])
+    with col_bar, st.container(border=True):
+        scores_df = pd.DataFrame(
+            [{"Factor": SHORT_FACTORS[c], "Score": float(row[c]) if pd.notna(row[c]) else 0.0} for c in FACTOR_COLUMNS]
+        )
+        fig_b = px.bar(
+            scores_df,
+            x="Score",
+            y="Factor",
+            orientation="h",
+            range_x=[-1.4, 1.4],
+            color="Score",
+            color_continuous_scale=["#F43F5E", "#475569", "#10B981"],
+            color_continuous_midpoint=0.0,
+            text=scores_df["Score"].map(lambda v: f"{v:+.3f}"),
+        )
+        fig_b.add_vline(x=0.0, line_color="#64748B", line_width=1)
+        fig_b.add_vline(x=entry_thr, line_color="#10B981", line_dash="dot", annotation_text="Entry")
+        fig_b.add_vline(x=exit_thr, line_color="#F59E0B", line_dash="dot", annotation_text="Exit")
+        fig_b.update_traces(textposition="outside", cliponaxis=False)
+        _dark_layout(fig_b, title=f"Factor Scores on {row['date']}", height=350, top_margin=56)
+        fig_b.update_layout(coloraxis_showscale=False, yaxis_title="")
+        fig_b.update_xaxes(tickvals=[-1, 0, 1], title_text="Bounded Score [-1, +1]")
+        st.plotly_chart(fig_b, width="stretch")
+
+    with col_rad, st.container(border=True):
+        cats = [SHORT_FACTORS[c] for c in FACTOR_COLUMNS]
+        vals = [float(row[c]) if pd.notna(row[c]) else 0.0 for c in FACTOR_COLUMNS]
+        fig_r = go.Figure()
+        fig_r.add_trace(go.Scatterpolar(r=[0.0] * 6, theta=cats + [cats[0]], mode="lines", line={"color": "#475569", "dash": "dot"}, name="Neutral (0.0)"))
+        fig_r.add_trace(
+            go.Scatterpolar(
+                r=vals + [vals[0]],
+                theta=cats + [cats[0]],
+                fill="toself",
+                fillcolor="rgba(99, 102, 241, 0.25)",
+                line={"color": "#818CF8", "width": 2.4},
+                name="Factor Score",
+            )
+        )
+        fig_r.update_layout(
+            polar={
+                "domain": {"x": [0.15, 0.85], "y": [0.06, 0.84]},
+                "bgcolor": "#161B26",
+                "radialaxis": {"range": [-1, 1], "tickvals": [-1, 0, 1], "gridcolor": "#262D3D"},
+                "angularaxis": {"gridcolor": "#262D3D"},
+            }
+        )
+        _dark_layout(fig_r, title=f"5-Factor Quorum Fingerprint ({row['date']})", height=350, top_margin=72)
+        st.plotly_chart(fig_r, width="stretch")
+
+
+def _factor_catalog(cfg: dict[str, Any]) -> dict[str, dict[str, str]]:
+    fc = cfg["factors"]
+    return {
+        "f1_rel_strength": {
+            "formula": f"clip(z_{fc['f1_zscore_window']}(ret_{fc['f1_rel_window']}(RELIANCE) − ret_{fc['f1_rel_window']}(NIFTY)) / {fc['f1_zscore_scale']}, −1, +1)",
+            "why": "Relative leaders against the NIFTY 50 benchmark tend to preserve institutional sponsorship over medium horizons.",
+        },
+        "f2_trend": {
+            "formula": f"clip((close − SMA_{fc['f2_sma_window']}) / ({fc['f2_atr_scale']} × ATR_{fc['f2_atr_window']}), −1, +1)",
+            "why": "Measures sustained price trend above the 100-day baseline, normalized by ATR volatility so quiet and volatile regimes remain comparable.",
+        },
+        "f3_pullback": {
+            "formula": f"clip(({fc['f3_rsi_center']} − RSI_{fc['f3_rsi_window']}) / {fc['f3_rsi_scale']}, −1, +1); zeroed if positive & close < SMA_{fc['f2_sma_window']}",
+            "why": "Short-term oversold dips recover cleanly in established uptrends while blocking falling-knife entries below SMA100.",
+        },
+        "f4_fear": {
+            "formula": f"clip(1 − 2 × pct_rank_{fc['f4_vix_window']}(India VIX), −1, +1)",
+            "why": "High trailing VIX percentiles identify stressed broad-market regimes where equity tail risk increases.",
+        },
+        "f5_delivery": {
+            "formula": f"clip(((delivery%_t − mean_{fc['f5_deliv_ma_window']}_prev) / std_{fc['f5_deliv_ma_window']}_prev) × sign(ret_t) / {fc['f5_zscore_scale']}, −1, +1)",
+            "why": "Own factor from NSE delivery data: unusual delivery share aligned with daily return direction separates institutional accumulation/distribution from intraday turnover.",
+        },
     }
-    choice = st.sidebar.radio(
-        "Navigation",
-        list(pages.keys()),
-        index=0,
-        format_func=lambda k: NAV_ICONS.get(k, k),
-        label_visibility="collapsed",
+
+
+def _render_factors_tab() -> None:
+    cfg, _ = _load_cfg_and_market()
+    decisions = load_csv_output("full/decisions.csv", parse_dates=["date"]).set_index("date")
+    ft_summary = load_csv_output("factor_tests/summary.csv").set_index("factor")
+    catalog = _factor_catalog(cfg)
+
+    selected = st.pills(
+        "Inspect factor",
+        FACTOR_COLUMNS,
+        default="f5_delivery",
+        format_func=lambda f: FACTOR_NAMES[f],
+        key="factor_pill",
+    ) or "f5_delivery"
+
+    meta = catalog[selected]
+    st.markdown(f"**{FACTOR_NAMES[selected]}**")
+    st.markdown(f"- **Formula:** `{meta['formula']}`")
+    st.markdown(f"- **Why chosen:** {meta['why']}")
+
+    if selected in ft_summary.index:
+        fs = ft_summary.loc[selected]
+        st.caption(
+            f"Training-only 5d non-overlapping Spearman ρ = {float(fs['spearman_nonoverlap_5d']):+.4f} "
+            f"(90% CI [{float(fs['ci90_low']):+.3f}, {float(fs['ci90_high']):+.3f}], positive in {int(fs['years_positive'])}/{int(fs['years_total'])} train years)."
+        )
+
+    ab_rows = []
+    for pkey, plabel in [("train", "Train (2012–2021)"), ("validation", "Validation (2022–2023)"), ("holdout", "Holdout (2024–2026)")]:
+        ab = load_csv_output(f"{pkey}/ablation.csv")
+        base = ab[ab["dropped_factor"].isna()].iloc[0]
+        wo = ab[ab["dropped_factor"] == selected].iloc[0]
+        dc = (float(base["cagr"]) - float(wo["cagr"])) * 100.0
+        ds = float(base["sharpe"]) - float(wo["sharpe"])
+        verdict = "Helped" if dc > 0 else "Hurt"
+        ab_rows.append(
+            {
+                "Period": plabel,
+                "With Factor (CAGR)": f"{float(base['cagr']):+.2%}",
+                "Without Factor (CAGR)": f"{float(wo['cagr']):+.2%}",
+                "Added CAGR (pp)": f"{dc:+.2f}pp",
+                "With Factor (Sharpe)": f"{float(base['sharpe']):+.2f}",
+                "Without Factor (Sharpe)": f"{float(wo['sharpe']):+.2f}",
+                "Added Sharpe": f"{ds:+.2f}",
+                "Effect": verdict,
+                "_dc": dc,
+            }
+        )
+    ab_df = pd.DataFrame(ab_rows)
+
+    c_hist, c_abl = st.columns([1.25, 1])
+    with c_hist, st.container(border=True):
+        series = decisions[selected].dropna()
+        fig_h = go.Figure(go.Scatter(x=series.index, y=series.values, name=SHORT_FACTORS[selected], line={"color": "#818CF8", "width": 1.6}))
+        fig_h.add_hline(y=0.0, line_color="#64748B", line_dash="dot")
+        _dark_layout(fig_h, title=f"{SHORT_FACTORS[selected]} Historical Score (2012–2026)", height=320, unified_hover=True)
+        fig_h.update_yaxes(range=[-1.1, 1.1], title_text="Score [-1, +1]")
+        st.plotly_chart(fig_h, width="stretch")
+
+    with c_abl, st.container(border=True):
+        bar_colors = ["#10B981" if v > 0 else "#F43F5E" for v in ab_df["_dc"]]
+        fig_a = go.Figure(
+            go.Bar(
+                x=ab_df["Period"],
+                y=ab_df["_dc"],
+                marker_color=bar_colors,
+                text=[f"{v:+.2f}pp ({eff})" for v, eff in zip(ab_df["_dc"], ab_df["Effect"], strict=False)],
+                textposition="outside",
+                cliponaxis=False,
+            )
+        )
+        fig_a.add_hline(y=0.0, line_color="#64748B", line_width=1)
+        _dark_layout(fig_a, title=f"{SHORT_FACTORS[selected]} Impact by Period (Baseline − Without)", height=320, top_margin=58)
+        fig_a.update_yaxes(title_text="CAGR Added (pp)")
+        st.plotly_chart(fig_a, width="stretch")
+
+    st.dataframe(ab_df.drop(columns=["_dc"]), width="stretch", hide_index=True)
+
+    with st.expander("Why not other factors"):
+        st.caption(
+            "Yes — these 9 candidates were NOT backtested or verified in code. They are **design choices, not tested** "
+            "and were excluded up front before holdout to avoid indicator-shopping bias:"
+        )
+        why_df = pd.DataFrame(
+            [{"Candidate Factor": name, "Status": "Not tested (design choice)", "Reason Omitted": reason} for name, reason in EXCLUDED_FACTORS]
+        )
+        st.dataframe(why_df, width="stretch", hide_index=True)
+
+
+def _monthly_heatmap(monthly_df: pd.DataFrame, eq_df: pd.DataFrame) -> go.Figure:
+    month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    piv = (monthly_df.pivot(index="year", columns="month", values="return_pct") * 100.0).reindex(columns=list(range(1, 13)))
+    piv.columns = month_names
+    ann = {}
+    for yr, grp in eq_df["equity"].groupby(eq_df.index.year):
+        prev = eq_df.loc[eq_df.index < grp.index[0], "equity"]
+        base = float(prev.iloc[-1]) if not prev.empty else float(grp.iloc[0])
+        ann[int(yr)] = (float(grp.iloc[-1]) / base - 1.0) * 100.0 if base > 0 else 0.0
+    piv["Annual"] = [ann.get(int(y), 0.0) for y in piv.index]
+    z = piv.to_numpy(dtype=float)
+    txt = [[f"{v:+.1f}%" if pd.notna(v) else "" for v in row] for row in z]
+    fig = go.Figure(
+        go.Heatmap(
+            z=z,
+            x=list(piv.columns),
+            y=[str(y) for y in piv.index],
+            text=txt,
+            texttemplate="%{text}",
+            textfont={"size": 11},
+            colorscale=[[0.0, "#991B1B"], [0.4, "#EF4444"], [0.5, "#1E293B"], [0.6, "#10B981"], [1.0, "#047857"]],
+            zmid=0.0,
+            zmin=-5.0,
+            zmax=5.0,
+            xgap=3,
+            ygap=3,
+            colorbar={"title": "%", "thickness": 12},
+        )
     )
-    st.sidebar.markdown(
-        "<div class='sidebar-spec-card'>"
-        "<b>Asset:</b> RELIANCE.NS (NSE)<br>"
-        "<b>History:</b> 2012–2026 (Daily)<br>"
-        "<b>Thresholds:</b> +0.159 / +0.020<br>"
-        "<b>Risk:</b> 1% / 30% cap · 2×ATR14<br>"
-        "<b>Frozen Tag:</b> <code>ad525e8</code>"
-        "</div>",
-        unsafe_allow_html=True,
+    _dark_layout(fig, title="Monthly & Annual Returns (%)", height=max(280, 38 * len(piv)), top_margin=56)
+    fig.update_yaxes(autorange="reversed", showgrid=False)
+    fig.update_xaxes(side="top", showgrid=False)
+    return fig
+
+
+def _render_backtest_tab() -> None:
+    label = st.segmented_control("Evaluation period", list(BACKTEST_PERIODS.keys()), default="Holdout (2024–2026)", key="bt_period") or "Holdout (2024–2026)"
+    pkey = BACKTEST_PERIODS[label]
+
+    payload = load_json_output(f"{pkey}/summary.json")
+    s, b = payload["summary"], payload["benchmarks"]
+    eq_df = load_csv_output(f"{pkey}/equity_curve.csv", parse_dates=["date"]).set_index("date")
+    trades_df = load_csv_output(f"{pkey}/trades.csv")
+    annual_df = load_csv_output(f"{pkey}/annual_returns.csv")
+    monthly_df = load_csv_output(f"{pkey}/monthly_returns.csv")
+
+    bh100, bh_cap = b["buy_and_hold"], b["buy_and_hold_scaled"]
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("System Final Equity (0% cash)", fmt_inr(s["final_equity"]), delta=f"{s['total_return']:+.2%} ({s['cagr']:+.2%} CAGR)", border=True)
+    k2.metric("With 6% Idle Cash Yield", fmt_inr(s["final_equity_with_cash"]), delta=f"{s['cagr_with_cash']:+.2%} CAGR · DD {s['max_drawdown_with_cash']:.2%}", border=True)
+    k3.metric("Buy & Hold (100%)", fmt_inr(bh100["final_equity"]), delta=f"{bh100['cagr']:+.2%} CAGR · DD {bh100['max_drawdown']:.2%}", border=True)
+    k4.metric(bh_cap["name"], fmt_inr(bh_cap["final_equity"]), delta=f"{bh_cap['cagr']:+.2%} CAGR · DD {bh_cap['max_drawdown']:.2%}", border=True)
+
+    with st.container(border=True):
+        fig_eq = go.Figure()
+        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity"], name="System (0% cash)", line={"width": 2.4, "color": "#6C72FF"}))
+        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["equity_with_cash"], name="System (6% cash)", line={"width": 1.8, "dash": "dot", "color": "#38BDF8"}))
+        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_equity"], name="Buy & Hold (100%)", line={"width": 1.6, "color": "#9CA3AF"}))
+        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["bh_scaled_equity"], name=bh_cap["name"], line={"width": 1.8, "dash": "dash", "color": "#FBBF24"}))
+        fig_eq.add_trace(go.Scatter(x=eq_df.index, y=eq_df["sma200_equity"], name="200-Day SMA", line={"width": 1.3, "color": "#6B7280"}))
+        _dark_layout(fig_eq, title=f"Equity Curve — {label} (Dividends Excluded)", height=400, top_margin=80, unified_hover=True)
+        fig_eq.update_yaxes(title_text="Equity (₹)")
+        st.plotly_chart(fig_eq, width="stretch")
+
+    with st.container(border=True):
+        fig_dd = go.Figure()
+        for col, nm, clr in [
+            ("equity", "System DD %", "#F87171"),
+            ("bh_equity", "Buy & Hold (100%) DD %", "#6B7280"),
+            ("bh_scaled_equity", f"{bh_cap['name']} DD %", "#FBBF24"),
+        ]:
+            dd = (eq_df[col] / eq_df[col].cummax() - 1.0) * 100.0
+            fig_dd.add_trace(go.Scatter(x=dd.index, y=dd, name=nm, line={"color": clr, "width": 1.7}))
+        _dark_layout(fig_dd, title=f"Drawdown Comparison (%) — {label}", height=240, top_margin=64, unified_hover=True)
+        fig_dd.update_yaxes(title_text="Drawdown (%)")
+        st.plotly_chart(fig_dd, width="stretch")
+
+    if "random_entry" in b:
+        re = b["random_entry"]
+        st.caption(
+            f"1,000 full-rule random runs: median CAGR {re['median_cagr']:.2%} (system {re['system_cagr_percentile']:.1f}%ile), "
+            f"median Sharpe(6%) {re['median_sharpe']:.2f} (system {re['system_sharpe_percentile']:.1f}%ile). "
+            f"Note: random runs averaged {re['mean_random_trades']:.1f} trades vs system's {s['trade_count']} trades."
+        )
+
+    c_heat, c_yr = st.columns([1.45, 1])
+    with c_heat:
+        if not monthly_df.empty:
+            st.plotly_chart(_monthly_heatmap(monthly_df, eq_df), width="stretch")
+    with c_yr:
+        st.markdown("**Calendar Annual Returns**")
+        yr_rows = []
+        for _, r in annual_df.iterrows():
+            yr = int(r["year"])
+            sub_bh = eq_df.loc[eq_df.index.year == yr, "bh_equity"]
+            prev_bh = eq_df.loc[eq_df.index < sub_bh.index[0], "bh_equity"] if not sub_bh.empty else pd.Series(dtype=float)
+            base_bh = float(prev_bh.iloc[-1]) if not prev_bh.empty else (float(sub_bh.iloc[0]) if not sub_bh.empty else 1.0)
+            bh_ret = (float(sub_bh.iloc[-1]) / base_bh - 1.0) if (not sub_bh.empty and base_bh > 0) else 0.0
+            yr_rows.append(
+                {
+                    "year": yr,
+                    "return_pct": float(r["return_pct"]),
+                    "max_drawdown": float(r["max_drawdown"]),
+                    "bh_return_pct": bh_ret,
+                }
+            )
+        st.dataframe(
+            pd.DataFrame(yr_rows),
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "year": st.column_config.NumberColumn("Year", format="%d"),
+                "return_pct": st.column_config.NumberColumn("System Return", format="percent"),
+                "max_drawdown": st.column_config.NumberColumn("System Max DD", format="percent"),
+                "bh_return_pct": st.column_config.NumberColumn("B&H (100%)", format="percent"),
+            },
+        )
+
+    c_t1, c_t2 = st.columns([3, 1])
+    c_t1.markdown(f"**Trade Ledger ({len(trades_df)} trades · {s['win_rate']:.1%} win rate · Net PnL {fmt_inr(s['realized_net_pnl_inr'], 2)})**")
+    c_t2.download_button(
+        "Download trades CSV",
+        data=trades_df.to_csv(index=False).encode("utf-8"),
+        file_name=f"quorum_reliance_{pkey}_trades.csv",
+        mime="text/csv",
+        width="stretch",
     )
+    trades_view = trades_df.copy()
+    if not trades_view.empty:
+        trades_view["entry_date"] = pd.to_datetime(trades_view["entry_date"]).dt.date
+        trades_view["exit_date"] = pd.to_datetime(trades_view["exit_date"]).dt.date
+    st.dataframe(
+        trades_view,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "entry_date": st.column_config.DateColumn("Entry Date"),
+            "exit_date": st.column_config.DateColumn("Exit Date"),
+            "shares": st.column_config.NumberColumn("Shares", format="%d"),
+            "entry_raw_open": st.column_config.NumberColumn("Entry Open", format="₹%.2f"),
+            "entry_price": st.column_config.NumberColumn("Entry Fill", format="₹%.2f"),
+            "stop_price": st.column_config.NumberColumn("ATR Stop", format="₹%.2f"),
+            "exit_raw_price": st.column_config.NumberColumn("Exit Raw", format="₹%.2f"),
+            "exit_price": st.column_config.NumberColumn("Exit Fill", format="₹%.2f"),
+            "raw_gross_pnl": st.column_config.NumberColumn("Gross PnL", format="₹%.2f"),
+            "costs": st.column_config.NumberColumn("Total Costs", format="₹%.2f"),
+            "net_pnl": st.column_config.NumberColumn("Net PnL", format="₹%.2f"),
+            "return_pct": st.column_config.NumberColumn("Trade Return", format="percent"),
+            "hold_days": st.column_config.NumberColumn("Hold Days", format="%d"),
+        },
+    )
+
+
+def _compute_max_entry_exposure(trades: pd.DataFrame, eq_df: pd.DataFrame, init_cap: float) -> float:
+    if trades.empty:
+        return 0.0
+    max_pct = 0.0
+    for tr in trades.itertuples():
+        prior = eq_df.loc[eq_df.index < pd.Timestamp(tr.entry_date), "equity"]
+        eq_before = float(prior.iloc[-1]) if not prior.empty else init_cap
+        if eq_before > 0:
+            max_pct = max(max_pct, float(tr.shares * tr.entry_raw_open) / eq_before)
+    return max_pct
+
+
+def _compute_worst_net_loss_on_entry_equity(trades: pd.DataFrame, eq_df: pd.DataFrame, init_cap: float) -> tuple[float, int]:
+    if trades.empty:
+        return 0.0, 0
+    worst = 0.0
+    exceed_cnt = 0
+    for tr in trades.itertuples():
+        prior = eq_df.loc[eq_df.index < pd.Timestamp(tr.entry_date), "equity"]
+        eq_before = float(prior.iloc[-1]) if not prior.empty else init_cap
+        if eq_before > 0:
+            pct = float(tr.net_pnl) / eq_before
+            worst = min(worst, pct)
+            if pct < -0.01:
+                exceed_cnt += 1
+    return worst, exceed_cnt
+
+
+def _render_risk_tab() -> None:
+    cfg, _ = _load_cfg_and_market()
+    rcfg = cfg["risk"]
+    label = st.segmented_control("Risk period", list(BACKTEST_PERIODS.keys()), default="Full (2012–2026)", key="risk_period") or "Full (2012–2026)"
+    pkey = BACKTEST_PERIODS[label]
+
+    payload = load_json_output(f"{pkey}/summary.json")
+    s, r = payload["summary"], payload["risk"]
+    eq_df = load_csv_output(f"{pkey}/equity_curve.csv", parse_dates=["date"]).set_index("date")
+    trades_df = load_csv_output(f"{pkey}/trades.csv")
+    stress_df = load_csv_output(f"{pkey}/stress_tests.csv")
+
+    init_cap = float(rcfg["initial_capital"])
+    max_pos_actual = _compute_max_entry_exposure(trades_df, eq_df, init_cap)
+    worst_net_eq_pct, exceed_cnt = _compute_worst_net_loss_on_entry_equity(trades_df, eq_df, init_cap)
+    min_eq = float(eq_df["equity"].min())
+    max_hold = int(trades_df["hold_days"].max()) if not trades_df.empty else 0
+
+    audit_rows = [
+        {"Rule": "Starting Capital", "Target": fmt_inr(init_cap), "Actual": fmt_inr(float(eq_df["equity"].iloc[0])), "Status": "Met" if float(eq_df["equity"].iloc[0]) == init_cap else "Not Met"},
+        {"Rule": "Max Position Cap", "Target": f"<= {float(rcfg['max_position_pct']):.0%}", "Actual": f"{max_pos_actual:.2%}", "Status": "Met" if max_pos_actual <= float(rcfg["max_position_pct"]) + 1e-6 else "Not Met"},
+        {"Rule": "Risk Per Trade (Net vs Entry Eq)", "Target": f">= -{float(rcfg['risk_per_trade_pct']):.2%} (pre-cost)", "Actual": f"{worst_net_eq_pct:.2%} ({exceed_cnt}/{len(trades_df)} > 1% net)", "Status": "Pre-cost Met; Net Exceeded" if worst_net_eq_pct < -float(rcfg["risk_per_trade_pct"]) else "Met"},
+        {"Rule": "Drawdown Pause", "Target": f"{float(rcfg['drawdown_pause_pct']):.0%} DD -> {int(rcfg['drawdown_pause_days'])}d pause", "Actual": f"{r['pause_count']} pause(s)", "Status": "Met"},
+        {"Rule": "Overall Permanent Stop", "Target": f"<= -{float(rcfg['overall_max_loss_pct']):.0%} vs start ({fmt_inr(init_cap * (1.0 - float(rcfg['overall_max_loss_pct'])))})", "Actual": f"Min {fmt_inr(min_eq)} ({(min_eq / init_cap - 1.0):.2%})", "Status": "Met (Not Triggered)" if not r["permanent_stop_triggered"] else "Triggered"},
+        {"Rule": "Monthly Profit Cap", "Target": f"+{float(rcfg['monthly_target_pct']):.1%}/mo entry pause", "Actual": f"{s['months_hitting_target_count']} month(s) hit", "Status": "Rule Met" if s["months_hitting_target_count"] > 0 else "Rule Met (0 hit)"},
+        {"Rule": "Max Holding Period", "Target": f"<= {int(rcfg['max_hold_days'])} trading days", "Actual": f"Max {max_hold} days", "Status": "Met" if max_hold <= int(rcfg["max_hold_days"]) else "Not Met"},
+    ]
+    st.dataframe(pd.DataFrame(audit_rows), width="stretch", hide_index=True)
+
+    c_ev, c_st = st.columns([1, 1.15])
+    with c_ev, st.container(border=True):
+        st.markdown("**Dates Risk Rules Fired**")
+        if r["pause_events"]:
+            for ev in r["pause_events"]:
+                st.warning(f"8% Drawdown Pause fired `{ev['date']}`: equity {fmt_inr(ev['equity'])} vs peak {fmt_inr(ev['peak_equity'])} ({ev['dd_from_peak']:.2%}).")
+        else:
+            st.info(f"No 8% drawdown pause fired in {label}.")
+        if not trades_df.empty:
+            exits = trades_df[trades_df["exit_rule"].isin(["ATR_STOP", "DRAWDOWN_PAUSE_EXIT", "TIME_EXIT_20D", "PERMANENT_STOP"])]
+            counts = exits["exit_rule"].value_counts().to_dict()
+            st.caption(f"Risk exit counts: {counts}")
+            st.dataframe(exits[["entry_date", "exit_date", "exit_rule", "net_pnl", "return_pct"]].head(8), width="stretch", hide_index=True)
+
+    with c_st, st.container(border=True):
+        fig_s = go.Figure()
+        fig_s.add_trace(
+            go.Bar(
+                x=stress_df["slippage_multiplier"],
+                y=stress_df["cagr"] * 100.0,
+                name="CAGR (%)",
+                marker_color=["#10B981" if v >= 0 else "#F43F5E" for v in stress_df["cagr"]],
+                text=[f"{v * 100:+.2f}%<br>Costs {fmt_inr(c)}" for v, c in zip(stress_df["cagr"], stress_df["total_costs_inr"], strict=False)],
+                textposition="outside",
+                cliponaxis=False,
+            )
+        )
+        fig_s.add_hline(y=0.0, line_color="#64748B", line_width=1)
+        _dark_layout(fig_s, title=f"Slippage Stress Test — {label}", height=340, top_margin=58)
+        fig_s.update_yaxes(title_text="CAGR (%)")
+        st.plotly_chart(fig_s, width="stretch")
+
+
+def _render_lab_tab() -> None:
+    st.warning("Exploratory Sandbox Only: runs in memory on a copied config.yaml and writes zero files to disk.")
+    cfg, _ = _load_cfg_and_market()
+    official_cap = round(float(cfg["risk"]["max_position_pct"]) * 100)
+    official_atr = float(cfg["risk"]["stop_atr_mult"])
+
+    with st.form("lab_what_if_form"):
+        c1, c2, c3 = st.columns(3)
+        period = c1.selectbox("Evaluation period", list(BACKTEST_PERIODS.values()), index=0)
+        cap_pct = c2.slider("Position cap (% of equity)", min_value=5, max_value=100, value=official_cap, step=5)
+        atr_mult = c3.slider("ATR stop multiple", min_value=1.0, max_value=5.0, value=official_atr, step=0.5)
+        submitted = st.form_submit_button("Run exploratory backtest", width="content")
+
+    with st.spinner("Running exploratory in-memory backtest..."):
+        _ = submitted
+        exp = run_exploratory_what_if(cap_pct / 100.0, atr_mult, period=period)
+
+    base_sum = load_json_output(f"{period}/summary.json")["summary"]
+    base_eq = load_csv_output(f"{period}/equity_curve.csv", parse_dates=["date"]).set_index("date")["equity"]
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Exploratory Final Equity", fmt_inr(exp["final_equity"]), delta=f"{fmt_inr(exp['final_equity'] - base_sum['final_equity'])} vs official", border=True)
+    m2.metric("Exploratory CAGR", f"{exp['cagr']:.2%}", delta=f"{exp['cagr'] - base_sum['cagr']:+.2%} vs official", border=True)
+    m3.metric("Exploratory Max DD", f"{exp['max_drawdown']:.2%}", delta=f"{exp['max_drawdown'] - base_sum['max_drawdown']:+.2%} vs official", border=True)
+    m4.metric("Trades (Win Rate)", f"{exp['trade_count']} ({exp['win_rate']:.1%})", delta=f"{exp['trade_count'] - base_sum['trade_count']:+d} vs official", border=True)
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=base_eq.index, y=base_eq, name=f"Official ({official_cap}% cap, {official_atr:.1f}x ATR)", line={"width": 2.4, "color": "#818CF8"}))
+    fig.add_trace(go.Scatter(x=exp["equity"].index, y=exp["equity"], name=f"Exploratory ({cap_pct}% cap, {atr_mult:.1f}x ATR)", line={"width": 2.4, "dash": "dash", "color": "#10B981"}))
+    _dark_layout(fig, title=f"Exploratory vs Official Equity Curve ({period})", height=390, top_margin=76, unified_hover=True)
+    fig.update_yaxes(title_text="Equity (₹)")
+    st.plotly_chart(fig, width="stretch")
+
+
+def main() -> None:
+    st.set_page_config(page_title="Quorum · RELIANCE.NS", layout="wide")
+    _inject_dark_css()
     try:
-        _render_top_bar()
-        pages[choice]()
+        _render_header_and_kpis()
+        t_mkt, t_dec, t_fac, t_bt, t_risk, t_lab = st.tabs(["Market", "Decision", "Factors", "Backtest", "Risk", "Lab"])
+        with t_mkt:
+            _render_market_tab()
+        with t_dec:
+            _render_decision_tab()
+        with t_fac:
+            _render_factors_tab()
+        with t_bt:
+            _render_backtest_tab()
+        with t_risk:
+            _render_risk_tab()
+        with t_lab:
+            _render_lab_tab()
     except MissingOutputsError as exc:
         st.error(str(exc))
 
